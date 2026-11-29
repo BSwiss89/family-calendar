@@ -45,9 +45,10 @@ import { createIndependentHouseholdInvitationTables, issueIndependentHouseholdIn
 } from './independent-household-invitations.mjs'
 import { listHouseholdMembers } from './household-member-directory.mjs'
 import { createFamilyMemberAccessTables, getFamilyMemberAuthorization, getVerifiedFamilyMemberAuthorization,
-  setFamilyMemberType, setFamilyMemberPersonLink, setFamilyMemberPermission, FAMILY_ACTIONS, canFamilyMemberAct,
+  setFamilyMemberType, setFamilyMemberPersonLink, setFamilyMemberPermission, FAMILY_ACTIONS, canFamilyMemberAct, readFamilyProfilePreset,saveFamilyProfilePreset,
 } from './family-member-access.mjs'
 import { createOwnerPasswordStepUp } from './family-owner-step-up.mjs'
+import {createOwnerSettingsPinTables,ownerSettingsPinEnabled,setOwnerSettingsPin,verifyOwnerSettingsPin} from './private-owner-settings-pin.mjs'
 import { createFamilyPasswordRecoveryTables } from './family-password-recovery.mjs'
 import { installPrivateRecoveryPublic, installPrivateRecoveryOperator } from './private-family-password-recovery.mjs'
 import { installPrivateSystemAdministrator } from './private-system-administration.mjs'
@@ -899,6 +900,7 @@ export async function startPrivateHouseholdGateway({
   // An unlock is an in-memory capability for one settings visit, bound to
   // the authenticated session and household. Never persist the password or
   // accept a token from a URL or browser storage.
+  if(ownerDashboard)createOwnerSettingsPinTables(identityDatabase)
   const settingsVisits = new Map()
   const settingsIdleMs = 30 * 60 * 1000
   function settingsVisit(request, householdId, touch=true) {
@@ -918,6 +920,24 @@ export async function startPrivateHouseholdGateway({
     response.status(403).json({error:'Unlock Owner settings to continue.',code:'SETTINGS_LOCKED'})
     return false
   }
+  app.get('/api/households/settings-pin',(request,response)=>{
+    response.set('Cache-Control','no-store')
+    const home=trustedHousehold(request,response)
+    if(!home)return
+    if(!ownerDashboard||getFamilyMemberAuthorization(identityDatabase,{householdId:home.householdId,serverVerifiedUserId:request.familyAccount.user_id})?.role!=='owner')return response.status(403).end()
+    response.json({pinEnabled:ownerSettingsPinEnabled(identityDatabase,home.householdId)})
+  })
+  app.post('/api/households/settings-pin',express.json({limit:'4kb',strict:true}),(request,response)=>{
+    response.set('Cache-Control','no-store')
+    const home=trustedHousehold(request,response)
+    if(!home)return
+    if(!ownerDashboard||!requireSettingsVisit(request,response,home.householdId))return
+    const {pin,confirmation}=request.body??{}
+    if(pin!==null&&(typeof pin!=='string'||!/^\\d{4}$/.test(pin)||pin!==confirmation))return response.status(400).json({error:'Enter and confirm four matching digits.'})
+    setOwnerSettingsPin(identityDatabase,home.householdId,pin)
+    for(const [key,visit] of settingsVisits)if(visit.householdId===home.householdId&&key!==request.get('x-family-settings-visit'))settingsVisits.delete(key)
+    return response.json({pinEnabled:pin!==null})
+  })
   app.post('/api/households/settings-unlock',express.json({limit:'4kb',strict:true}),async(request,response)=>{
     response.set('Cache-Control','no-store')
     if(!ownerDashboard)return response.status(404).end()
@@ -926,13 +946,19 @@ export async function startPrivateHouseholdGateway({
     const userId=request.familyAccount.user_id,sessionId=request.familyAccount.id
     const owner=()=>getFamilyMemberAuthorization(identityDatabase,{householdId:home.householdId,serverVerifiedUserId:userId})?.role==='owner'
     if(!owner())return response.status(403).json({error:'Household Owner required.'})
-    if(typeof request.body?.password!=='string'||request.body.password.length>200)return response.status(400).json({error:'Enter your Owner password.'})
+    const pinEnabled=ownerSettingsPinEnabled(identityDatabase,home.householdId)
+    const {password,pin}=request.body??{}
+    if(password!==undefined&&(typeof password!=='string'||password.length>200))return response.status(400).json({error:'Enter your Owner password.'})
     let checked
-    try{checked=await ownerPasswordStepUp.verify(identityDatabase,{serverVerifiedUserId:userId,password:request.body.password})}
+    try{
+      if(password!==undefined)checked=await ownerPasswordStepUp.verify(identityDatabase,{serverVerifiedUserId:userId,password})
+      else if(pinEnabled)checked=await verifyOwnerSettingsPin(identityDatabase,home.householdId,pin)
+      else checked={status:'verified'}
+    }
     catch{return response.status(503).json({error:'Owner verification unavailable.'})}
     if(checked.status==='limited'){response.set('Retry-After',String(checked.retryAfter));return response.status(429).json({error:'Too many password attempts. Try later.'})}
     if(checked.status==='busy')return response.status(503).json({error:'Owner verification is busy.'})
-    if(checked.status!=='verified'||!owner()||!identityDatabase.prepare('SELECT 1 FROM family_sessions WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>?').get(sessionId,userId,Date.now()))return response.status(403).json({error:'Owner password verification failed.'})
+    if(checked.status!=='verified'||(password===undefined&&pinEnabled!==ownerSettingsPinEnabled(identityDatabase,home.householdId))||!owner()||!identityDatabase.prepare('SELECT 1 FROM family_sessions WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>?').get(sessionId,userId,Date.now()))return response.status(403).json({error:'Settings verification failed.'})
     for(const [key,visit] of settingsVisits)if(visit.expiresAt<=Date.now()||visit.sessionId===sessionId)settingsVisits.delete(key)
     if(settingsVisits.size>=512)return response.status(503).json({error:'Settings access temporarily unavailable.'})
     const token=randomBytes(32).toString('hex')
@@ -1102,7 +1128,7 @@ export async function startPrivateHouseholdGateway({
         // modify a People row as a side effect of account linking.
         const availablePeople = calendarDb.prepare(
           'SELECT id, name FROM people ORDER BY name COLLATE NOCASE, id'
-        ).all().map(person => ({ ...person }))
+        ).all().map(person => ({ ...person,...readFamilyProfilePreset(identityDatabase,householdId,person) }))
         response.set('Cache-Control', 'no-store')
         response.json({ members, availablePeople })
       } finally {
@@ -1178,6 +1204,21 @@ export async function startPrivateHouseholdGateway({
   }
 
   const parseMemberChange = express.json({ limit: '8kb' })
+  app.post('/api/households/people/:id/role',parseMemberChange,(request,response)=>{
+    return ownerOnlyMembershipAction(request,response,householdId=>{
+      const id=decimalPathId(request.params.id)
+      const storage=resolveHouseholdStorage({serverDirectory,storageRoot,householdId})
+      const db=new DatabaseSync(storage.databasePath,{readOnly:true})
+      try{
+        const person=db.prepare('SELECT id,name FROM people WHERE id=?').get(id)
+        if(!person)return response.status(404).json({error:'Person not found.'})
+        const {memberType,action,enabled}=request.body??{}
+        if(memberType!==null&&!['adult','child'].includes(memberType)&&!(FAMILY_ACTIONS.includes(action)&&typeof enabled==='boolean'))return response.status(400).json({error:'Choose a valid role or permission.'})
+        try{return response.json(saveFamilyProfilePreset(identityDatabase,{householdId,serverVerifiedOwnerUserId:request.familyAccount.user_id,person,memberType,action,enabled}))}
+        catch{return response.status(400).json({error:'Could not save this profile role. For linked accounts, use account roles.'})}
+      }finally{db.close()}
+    })
+  })
 
   app.post('/api/households/members/:id/type', parseMemberChange, (request, response) => {
     if (!['adult', 'child'].includes(request.body?.memberType)) {
@@ -1690,6 +1731,10 @@ export async function startPrivateHouseholdGateway({
     // installFamilyAuth has already validated the central session and CSRF.
     const household = trustedHousehold(request, response)
     if (!household) return
+    if(ownerDashboard&&request.method==='DELETE'&&/^\/api\/people\/[1-9][0-9]*$/.test(request.path)){
+      const personId=Number(request.path.split('/').pop())
+      if(identityDatabase.prepare('SELECT 1 FROM family_profile_role_presets p JOIN household_registry h ON h.id=p.household_id WHERE h.storage_id=? AND p.person_id=?').get(household.householdId,personId))return response.status(409).json({error:'Clear this People profile role in Household & Members before deleting the profile.'})
+    }
     // Media is not covered by the API permission classifier. Non-Owners may
     // retrieve only an image referenced by an allowed household view, not an
     // arbitrary old upload, capture photo or another household's filename.

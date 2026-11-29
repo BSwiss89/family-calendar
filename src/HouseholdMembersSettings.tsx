@@ -95,7 +95,7 @@ function dateLabel(time: number) {
   })
 }
 
-export default function HouseholdMembersSettings({settingsToken, onPeopleChanged}: {settingsToken?:string;onPeopleChanged?:()=>void} = {}) {
+export default function HouseholdMembersSettings({settingsToken, onPeopleChanged,onBack,onClose}: {settingsToken?:string;onPeopleChanged?:()=>void;onBack?:()=>void;onClose?:()=>void} = {}) {
   const settingsHeaders=useCallback(() => settingsToken ? {'x-family-settings-visit':settingsToken} : undefined,[settingsToken])
   const [household, setHousehold] = useState<Household | null>(null)
   const [members, setMembers] = useState<Member[]>([])
@@ -245,6 +245,7 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
   return (
     <section className="household-settings-page" aria-label="Household & Members settings">
       <header className="household-settings-heading">
+        {onBack&&<div className="household-settings-section-head" style={{marginBottom:16}}><button type="button" className="household-settings-primary" onClick={onBack}>← Back to Settings</button><button type="button" className="household-settings-danger" onClick={onClose}>Close Settings</button></div>
         <span className="household-settings-eyebrow">Settings</span>
         <h1>Household &amp; Members</h1>
         <p>Manage who has access to your family calendar.</p>

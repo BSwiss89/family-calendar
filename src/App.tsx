@@ -1829,20 +1829,25 @@ const settingsAttempt=useRef(0)
 const [settingsPassword,setSettingsPassword]=useState('')
 const [settingsError,setSettingsError]=useState('')
 const [settingsBusy,setSettingsBusy]=useState(false)
+const [settingsPinEnabled,setSettingsPinEnabled]=useState<boolean|null>(null)
+const [settingsRecovery,setSettingsRecovery]=useState(false)
+const [settingsPinEdit,setSettingsPinEdit]=useState(false)
+const [newSettingsPin,setNewSettingsPin]=useState('')
+const [confirmSettingsPin,setConfirmSettingsPin]=useState('')
 const lockOwnerSettings=useCallback(()=>{
   settingsAttempt.current++
   const token=settingsTokenRef.current
   settingsTokenRef.current=''
-  setSettingsToken('');setSettingsPassword('');setSettingsError('');setSettingsBusy(false)
+  setSettingsToken('');setSettingsPassword('');setSettingsError('');setSettingsBusy(false);setSettingsPinEnabled(null);setSettingsRecovery(false);setSettingsPinEdit(false);setNewSettingsPin('');setConfirmSettingsPin('')
   if(token)void fetch('/api/households/settings-lock',{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,headers:{'x-family-settings-visit':token}}).catch(()=>{})
 },[])
-async function unlockOwnerSettings(event:FormEvent<HTMLFormElement>){
-  event.preventDefault()
-  if(settingsBusy||!settingsPassword)return
+async function unlockOwnerSettings(event?:FormEvent<HTMLFormElement>,openWithoutPin=false){
+  event?.preventDefault()
+  if(!openWithoutPin&&(settingsBusy||!settingsPassword))return
   const attempt=++settingsAttempt.current
   setSettingsBusy(true);setSettingsError('')
   try{
-    const result=await fetch('/api/households/settings-unlock',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:settingsPassword})})
+    const result=await fetch('/api/households/settings-unlock',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(openWithoutPin?{}:settingsRecovery?{password:settingsPassword}:{pin:settingsPassword})})
     const data=await result.json()
     if(!result.ok||typeof data.token!=='string'||! /^[a-f0-9]{64}$/.test(data.token))throw new Error(data.error||'Could not unlock settings.')
     if(attempt!==settingsAttempt.current){
@@ -1852,6 +1857,34 @@ async function unlockOwnerSettings(event:FormEvent<HTMLFormElement>){
     settingsTokenRef.current=data.token;setSettingsToken(data.token)
   }catch(error){if(attempt===settingsAttempt.current)setSettingsError(error instanceof Error?error.message:'Could not unlock settings.')}
   finally{if(attempt===settingsAttempt.current){setSettingsBusy(false);setSettingsPassword('')}}
+}
+useEffect(()=>{
+  if(!protectOwnerSettings||!mobileSettingsOpen||settingsToken||settingsPinEnabled!==null)return
+  const controller=new AbortController()
+  void fetch('/api/households/settings-pin',{credentials:'same-origin',cache:'no-store',signal:controller.signal}).then(async result=>{
+    if(!result.ok)throw new Error('Could not check Settings PIN.')
+    const data=await result.json()
+    if(typeof data.pinEnabled!=='boolean')throw new Error('Invalid Settings PIN status.')
+    if(controller.signal.aborted)return
+    setSettingsPinEnabled(data.pinEnabled)
+    if(!data.pinEnabled)void unlockOwnerSettings(undefined,true)
+  }).catch(error=>{if(!controller.signal.aborted)setSettingsError(error.message)})
+  return()=>controller.abort()
+},[protectOwnerSettings,mobileSettingsOpen,settingsToken,settingsPinEnabled])
+async function saveSettingsPin(disable=false){
+  if(settingsBusy||!settingsToken)return
+  if(!disable&&(!/^\d{4}$/.test(newSettingsPin)||newSettingsPin!==confirmSettingsPin)){setSettingsError('Enter the same four digits twice.');return}
+  if(disable&&!window.confirm('Turn off the Settings PIN? Settings will open without a PIN.'))return
+  setSettingsBusy(true);setSettingsError('')
+  const attempt=settingsAttempt.current
+  try{
+    const result=await fetch('/api/households/settings-pin',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','x-family-settings-visit':settingsToken},body:JSON.stringify({pin:disable?null:newSettingsPin,confirmation:disable?null:confirmSettingsPin})})
+    const data=await result.json()
+    if(!result.ok||typeof data.pinEnabled!=='boolean')throw Error(data.error||'Could not save the PIN.')
+    if(attempt!==settingsAttempt.current)return
+    setSettingsPinEnabled(data.pinEnabled);setSettingsPinEdit(false);setNewSettingsPin('');setConfirmSettingsPin('')
+  }catch(error){if(attempt===settingsAttempt.current)setSettingsError(error instanceof Error?error.message:'Could not save PIN.')}
+  finally{if(attempt===settingsAttempt.current)setSettingsBusy(false)}
 }
 useEffect(()=>{
   if(!protectOwnerSettings)return
@@ -16211,13 +16244,27 @@ createPortal(
           ×
         </button>
       </div>
-      {protectOwnerSettings&&!settingsToken ? <form onSubmit={unlockOwnerSettings} className="family-member-access-password">
-        <p>Enter your Owner password to unlock settings for this visit.</p>
-        <label>Owner password <input type="password" autoComplete="current-password" value={settingsPassword} onChange={event=>setSettingsPassword(event.target.value)} maxLength={200} required /></label>
-        <button type="submit" className="mobile-settings-option" disabled={settingsBusy||!settingsPassword}>{settingsBusy?'Unlocking…':'Unlock settings'}</button>
+      {protectOwnerSettings&&!settingsToken ? <form onSubmit={event=>void unlockOwnerSettings(event,settingsPinEnabled===false&&!settingsRecovery)} className="family-member-access-password">
+        {settingsPinEnabled===null?<p>Checking Settings protection…</p>:settingsPinEnabled===false&&!settingsRecovery?<button type="submit" className="mobile-settings-option" disabled={settingsBusy}>{settingsBusy?'Opening…':'Open Settings'}</button>:<>
+        <p>{settingsRecovery?'Use your Owner password to recover Settings access and change the PIN.':'Enter your four-digit Settings PIN.'}</p>
+        <label>{settingsRecovery?'Owner password':'Settings PIN'} <input type="password" inputMode={settingsRecovery?'text':'numeric'} autoComplete={settingsRecovery?'current-password':'off'} value={settingsPassword} onChange={event=>setSettingsPassword(settingsRecovery?event.target.value:event.target.value.replace(/\D/g,'').slice(0,4))} maxLength={settingsRecovery?200:4} required /></label>
+        <button type="submit" className="mobile-settings-option" disabled={settingsBusy||!settingsPassword||(!settingsRecovery&&settingsPassword.length!==4)}>{settingsBusy?'Unlocking…':'Unlock settings'}</button>
+        <button type="button" className="mobile-settings-option" onClick={()=>{setSettingsRecovery(!settingsRecovery);setSettingsPassword('');setSettingsError('')}}>{settingsRecovery?'Use PIN instead':'Forgot PIN? Use Owner password'}</button>
+        </>}
         {settingsError&&<p role="alert">{settingsError}</p>}
       </form> : <>
       <p>Manage your family calendar preferences.</p>
+      {protectOwnerSettings&&<section className="family-member-access-member">
+        <button type="button" className="mobile-settings-option" onClick={()=>{setSettingsPinEdit(!settingsPinEdit);setNewSettingsPin('');setConfirmSettingsPin('');setSettingsError('')}}>Settings PIN · {settingsPinEnabled?'On':'Off'} <span aria-hidden="true">›</span></button>
+        {settingsPinEdit&&<div className="family-member-access-password">
+          <p>Protect Settings only. Your calendar remains available.</p>
+          <label>{settingsPinEnabled?'New PIN':'Create PIN'} <input type="password" inputMode="numeric" autoComplete="off" maxLength={4} value={newSettingsPin} onChange={event=>setNewSettingsPin(event.target.value.replace(/\D/g,'').slice(0,4))}/></label>
+          <label>Confirm PIN <input type="password" inputMode="numeric" autoComplete="off" maxLength={4} value={confirmSettingsPin} onChange={event=>setConfirmSettingsPin(event.target.value.replace(/\D/g,'').slice(0,4))}/></label>
+          <button type="button" className="mobile-settings-option" disabled={settingsBusy||newSettingsPin.length!==4||confirmSettingsPin.length!==4} onClick={()=>void saveSettingsPin()}>{settingsPinEnabled?'Change PIN':'Enable PIN'}</button>
+          {settingsPinEnabled&&<button type="button" className="mobile-settings-option" disabled={settingsBusy} onClick={()=>void saveSettingsPin(true)}>Turn off PIN</button>}
+          {settingsError&&<p role="alert">{settingsError}</p>}
+        </div>}
+      </section>}
       {familyAuthEnabled && !personalMember && (
         <button
           className="mobile-settings-option"
@@ -16315,8 +16362,7 @@ createPortal(
   document.body
 )}
 
-      {page === 'householdMembers' && <HouseholdMembersSettings settingsToken={settingsToken||undefined} onPeopleChanged={()=>{void loadPeople()}} />}
-      {page === 'householdMembers' && protectOwnerSettings && <div className="household-settings-heading"><button type="button" onClick={()=>{setPageState('home');setMobileSettingsOpen(true)}}>← Back to Settings</button> <button type="button" onClick={()=>{lockOwnerSettings();setPageState('home');setMobileSettingsOpen(false)}}>Close Settings</button></div>}
+      {page === 'householdMembers' && <HouseholdMembersSettings settingsToken={settingsToken||undefined} onPeopleChanged={()=>{void loadPeople()}} onBack={protectOwnerSettings?()=>{setPageState('home');setMobileSettingsOpen(true)}:undefined} onClose={protectOwnerSettings?()=>{lockOwnerSettings();setPageState('home');setMobileSettingsOpen(false)}:undefined} />}
       {page === 'invitations' && (
         <div className="mobile-invitation-back">
           <button type="button" onClick={() => setPage('home')}>
