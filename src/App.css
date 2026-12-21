@@ -18925,16 +18925,27 @@ max-height:
     box-shadow: none;
   }
 
-  /* In the compact Month cells prioritize the event title, not its time.
-     Times remain available in event details after tapping the event. */
+  /* Keep timed Month pills within the existing two-line mobile footprint:
+     title first, then start time. Untimed titles retain their two-line layout. */
   .calendar-app:has(.month-swipe-surface) .month-time-event {
     display: flex;
     min-width: 0;
     gap: 0;
     overflow: hidden;
   }
+  .calendar-app:has(.month-swipe-surface) .month-time-event:has(> .month-event-time) {
+    flex-direction: column;
+    align-items: stretch;
+  }
   .calendar-app:has(.month-swipe-surface) .month-event-time {
-    display: none;
+    display: block;
+    order: 1;
+    flex: 0 0 auto;
+    min-width: 0;
+    font-size: 9px;
+    line-height: 10px;
+    text-align: left;
+    white-space: nowrap;
   }
   .calendar-app:has(.month-swipe-surface) .month-event-title {
     display: -webkit-box;
@@ -18951,6 +18962,10 @@ max-height:
     font-size: 10px;
     line-height: 1.2;
     text-align: left;
+  }
+  .calendar-app:has(.month-swipe-surface) .month-time-event:has(> .month-event-time) .month-event-title {
+    -webkit-line-clamp: 1;
+    flex: 0 0 auto;
   }
 }
 
