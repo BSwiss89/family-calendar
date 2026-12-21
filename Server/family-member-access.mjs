@@ -101,6 +101,13 @@ export function createFamilyMemberAccessTables(database) {
     ') STRICT;',
     // The same calendar Person cannot silently become two different logins.
     // Existing duplicates fail this migration rather than being overwritten.
+    'CREATE TABLE IF NOT EXISTS family_profile_role_presets (',
+    'household_id INTEGER NOT NULL REFERENCES household_registry(id) ON DELETE CASCADE,',
+    'person_id INTEGER NOT NULL CHECK(person_id>0), person_name TEXT NOT NULL,',
+    "member_type TEXT NOT NULL CHECK(member_type IN ('adult','child')),",
+    'grants_json TEXT NOT NULL DEFAULT \'{}\',',
+    'PRIMARY KEY(household_id,person_id)',
+    ') STRICT;',
     'CREATE UNIQUE INDEX IF NOT EXISTS family_member_one_person_per_household',
     'ON family_member_access(household_id, person_id) WHERE person_id IS NOT NULL;',
   ].join(' '))
@@ -228,6 +235,20 @@ export function setFamilyMemberPersonLink(identityDatabase, {
       'VALUES (?, ?, ?, ?) ON CONFLICT(user_id, household_id)',
       'DO UPDATE SET person_id = excluded.person_id',
     ].join(' ')).run(target, member.householdKey, storedType, personId)
+    // A preset is applied only on an explicit Owner link to a current Person.
+    // The reviewed gateway refuses deletion of a Person with a saved preset.
+    if(personId!==null&&member.membershipRole==='member'){
+      const preset=identityDatabase.prepare('SELECT member_type,grants_json FROM family_profile_role_presets WHERE household_id=? AND person_id=?').get(member.householdKey,personId)
+      if(preset){
+        identityDatabase.prepare('UPDATE family_member_access SET member_type=? WHERE household_id=? AND user_id=?').run(preset.member_type,member.householdKey,target)
+        identityDatabase.prepare('DELETE FROM family_member_grants WHERE household_id=? AND user_id=?').run(member.householdKey,target)
+        for(const [action,enabled] of Object.entries(JSON.parse(preset.grants_json))){
+          if(ACTIONS.has(action)&&!OWNER_ONLY.has(action)&&!(preset.member_type==='child'&&ADULT_ONLY.has(action))&&typeof enabled==='boolean')
+            identityDatabase.prepare('INSERT INTO family_member_grants(user_id,household_id,action,enabled) VALUES(?,?,?,?)').run(target,member.householdKey,action,enabled?1:0)
+        }
+        identityDatabase.prepare('DELETE FROM family_profile_role_presets WHERE household_id=? AND person_id=?').run(member.householdKey,personId)
+      }
+    }
     identityDatabase.exec('COMMIT')
     return { userId: target, personId, membershipRole: member.membershipRole }
   } catch (error) {
@@ -311,4 +332,37 @@ export function canActFromHome({ serverVerifiedHomeDevice, actor = null, action,
   if (HOME_READS.has(action)) return true
   return HOME_WRITES.has(action) &&
     canFamilyMemberAct(actor, action, { assignedPersonId })
+}
+
+/** Unlinked People have policy presets, not login identities. Never authorize
+ * an action by a selected avatar. Linking a real account is an Owner action. */
+export function readFamilyProfilePreset(db,householdId,person){
+ const row=db.prepare(`SELECT p.member_type,p.grants_json FROM family_profile_role_presets p
+ JOIN household_registry h ON h.id=p.household_id WHERE h.storage_id=? AND p.person_id=?`).get(householdId,person.id)
+ if(!row)return {memberType:null,allowedActions:[]}
+ const grants=JSON.parse(row.grants_json)
+ const permissions=new Set(row.member_type==='adult'?ADULT_DEFAULTS:CHILD_DEFAULTS)
+ for(const [action,enabled] of Object.entries(grants)){
+  if(!ACTIONS.has(action)||OWNER_ONLY.has(action)||(row.member_type==='child'&&ADULT_ONLY.has(action)))continue
+  if(enabled===true)permissions.add(action);else if(enabled===false)permissions.delete(action)
+ }
+ return {memberType:row.member_type,allowedActions:[...permissions]}
+}
+export function saveFamilyProfilePreset(db,{householdId,serverVerifiedOwnerUserId,person,memberType,action,enabled}){
+ assertOwner(db,householdId,serverVerifiedOwnerUserId)
+ if(!person||!Number.isSafeInteger(person.id)||person.id<1||typeof person.name!=='string')throw Error('Invalid Person.')
+ const home=db.prepare('SELECT id FROM household_registry WHERE storage_id=?').get(householdId)
+ const linked=db.prepare('SELECT 1 FROM family_member_access WHERE household_id=? AND person_id=?').get(home.id,person.id)
+ if(linked)throw Error('Manage this linked account in account roles.')
+ if(memberType===null){db.prepare('DELETE FROM family_profile_role_presets WHERE household_id=? AND person_id=?').run(home.id,person.id)}
+ else if(memberType==='adult'||memberType==='child'){
+  db.prepare(`INSERT INTO family_profile_role_presets(household_id,person_id,person_name,member_type,grants_json)
+  VALUES(?,?,?,?,'{}') ON CONFLICT(household_id,person_id) DO UPDATE SET person_name=excluded.person_name,member_type=excluded.member_type,grants_json='{}'`).run(home.id,person.id,person.name,memberType)
+ }else{
+  const row=db.prepare('SELECT member_type,grants_json FROM family_profile_role_presets WHERE household_id=? AND person_id=?').get(home.id,person.id)
+  if(!row||!ACTIONS.has(action)||OWNER_ONLY.has(action)||(row.member_type==='child'&&ADULT_ONLY.has(action))||typeof enabled!=='boolean')throw Error('Choose a valid profile permission.')
+  const grants=JSON.parse(row.grants_json);grants[action]=enabled
+  db.prepare('UPDATE family_profile_role_presets SET grants_json=? WHERE household_id=? AND person_id=?').run(JSON.stringify(grants),home.id,person.id)
+ }
+ return readFamilyProfilePreset(db,householdId,person)
 }

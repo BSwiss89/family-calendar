@@ -1795,11 +1795,16 @@ async function prepareCaptureImage(
   }
 }
 
-function App() {
+export type PersonalMemberAccess = {memberType:'adult'|'child';allowedActions:string[];linkedPersonId:number|null;displayName:string}
+
+function App({personalMember,protectOwnerSettings=false}: {personalMember?:PersonalMemberAccess;protectOwnerSettings?:boolean} = {}) {
+  const can = (action:string) => !personalMember || personalMember.allowedActions.includes(action)
+  const canAdd = can('events.create') || can('lists.edit') || can('recipes.edit')
+
   const today = new Date()
   const emojiCalendar = useCalendarEmojiMarkers()
 
-const [page, setPage] =
+const [page, setPageState] =
   useState<
     'home' |
     'calendar' |
@@ -1809,15 +1814,94 @@ const [page, setPage] =
     'householdMembers' |
     'invitations'
   >('home')
+function setPage(next:typeof page){
+  if(personalMember&&((next==='calendar'&&!can('calendar.view'))||(next==='meals'&&!can('recipes.view'))||(next==='lists'&&!can('lists.view'))||(next==='people'&&!can('settings.manage'))||next==='invitations'))return
+  if(protectOwnerSettings && next!==page && !mobileSettingsOpen) lockOwnerSettings()
+  setPageState(next)
+}
 
 const [isEditingHome, setIsEditingHome] =
   useState(false)
 const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false)
+const [settingsToken,setSettingsToken]=useState('')
+const settingsTokenRef=useRef('')
+const settingsAttempt=useRef(0)
+const [settingsPassword,setSettingsPassword]=useState('')
+const [settingsError,setSettingsError]=useState('')
+const [settingsBusy,setSettingsBusy]=useState(false)
+const [settingsPinEnabled,setSettingsPinEnabled]=useState<boolean|null>(null)
+const [settingsRecovery,setSettingsRecovery]=useState(false)
+const [settingsPinEdit,setSettingsPinEdit]=useState(false)
+const [newSettingsPin,setNewSettingsPin]=useState('')
+const [confirmSettingsPin,setConfirmSettingsPin]=useState('')
+const lockOwnerSettings=useCallback(()=>{
+  settingsAttempt.current++
+  const token=settingsTokenRef.current
+  settingsTokenRef.current=''
+  setSettingsToken('');setSettingsPassword('');setSettingsError('');setSettingsBusy(false);setSettingsPinEnabled(null);setSettingsRecovery(false);setSettingsPinEdit(false);setNewSettingsPin('');setConfirmSettingsPin('')
+  if(token)void fetch('/api/households/settings-lock',{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,headers:{'x-family-settings-visit':token}}).catch(()=>{})
+},[])
+async function unlockOwnerSettings(event?:FormEvent<HTMLFormElement>,openWithoutPin=false){
+  event?.preventDefault()
+  if(!openWithoutPin&&(settingsBusy||!settingsPassword))return
+  const attempt=++settingsAttempt.current
+  setSettingsBusy(true);setSettingsError('')
+  try{
+    const result=await fetch('/api/households/settings-unlock',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(openWithoutPin?{}:settingsRecovery?{password:settingsPassword}:{pin:settingsPassword})})
+    const data=await result.json()
+    if(!result.ok||typeof data.token!=='string'||! /^[a-f0-9]{64}$/.test(data.token))throw new Error(data.error||'Could not unlock settings.')
+    if(attempt!==settingsAttempt.current){
+      void fetch('/api/households/settings-lock',{method:'POST',credentials:'same-origin',keepalive:true,headers:{'x-family-settings-visit':data.token}}).catch(()=>{})
+      return
+    }
+    settingsTokenRef.current=data.token;setSettingsToken(data.token)
+  }catch(error){if(attempt===settingsAttempt.current)setSettingsError(error instanceof Error?error.message:'Could not unlock settings.')}
+  finally{if(attempt===settingsAttempt.current){setSettingsBusy(false);setSettingsPassword('')}}
+}
+useEffect(()=>{
+  if(!protectOwnerSettings||!mobileSettingsOpen||settingsToken||settingsPinEnabled!==null)return
+  const controller=new AbortController()
+  void fetch('/api/households/settings-pin',{credentials:'same-origin',cache:'no-store',signal:controller.signal}).then(async result=>{
+    if(!result.ok)throw new Error('Could not check Settings PIN.')
+    const data=await result.json()
+    if(typeof data.pinEnabled!=='boolean')throw new Error('Invalid Settings PIN status.')
+    if(controller.signal.aborted)return
+    setSettingsPinEnabled(data.pinEnabled)
+    if(!data.pinEnabled)void unlockOwnerSettings(undefined,true)
+  }).catch(error=>{if(!controller.signal.aborted)setSettingsError(error.message)})
+  return()=>controller.abort()
+},[protectOwnerSettings,mobileSettingsOpen,settingsToken,settingsPinEnabled])
+async function saveSettingsPin(disable=false){
+  if(settingsBusy||!settingsToken)return
+  if(!disable&&(!/^\d{4}$/.test(newSettingsPin)||newSettingsPin!==confirmSettingsPin)){setSettingsError('Enter the same four digits twice.');return}
+  if(disable&&!window.confirm('Turn off the Settings PIN? Settings will open without a PIN.'))return
+  setSettingsBusy(true);setSettingsError('')
+  const attempt=settingsAttempt.current
+  try{
+    const result=await fetch('/api/households/settings-pin',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','x-family-settings-visit':settingsToken},body:JSON.stringify({pin:disable?null:newSettingsPin,confirmation:disable?null:confirmSettingsPin})})
+    const data=await result.json()
+    if(!result.ok||typeof data.pinEnabled!=='boolean')throw Error(data.error||'Could not save the PIN.')
+    if(attempt!==settingsAttempt.current)return
+    setSettingsPinEnabled(data.pinEnabled);setSettingsPinEdit(false);setNewSettingsPin('');setConfirmSettingsPin('')
+  }catch(error){if(attempt===settingsAttempt.current)setSettingsError(error instanceof Error?error.message:'Could not save PIN.')}
+  finally{if(attempt===settingsAttempt.current)setSettingsBusy(false)}
+}
+useEffect(()=>{
+  if(!protectOwnerSettings)return
+  function onPageHide(){
+    lockOwnerSettings()
+    setMobileSettingsOpen(false)
+    setPageState('home')
+  }
+  window.addEventListener('pagehide',onPageHide)
+  return()=>window.removeEventListener('pagehide',onPageHide)
+},[protectOwnerSettings,lockOwnerSettings])
+
 const [familyAuthEnabled, setFamilyAuthEnabled] = useState(false)
 const [profileSwitchRequest, setProfileSwitchRequest] = useState(0)
 const [profilePeopleRevision, setProfilePeopleRevision] = useState(0)
-const [activeHouseholdProfile, setActiveHouseholdProfile] = useState<string | null>(null)
-const [activeHouseholdPersonId, setActiveHouseholdPersonId] = useState<number | null>(null)
+const [activeHouseholdProfile, setActiveHouseholdProfile] = useState<string | null>(personalMember?.displayName ?? null)
+const [activeHouseholdPersonId, setActiveHouseholdPersonId] = useState<number | null>(personalMember?.linkedPersonId ?? null)
 const [activeHouseholdAccountKey, setActiveHouseholdAccountKey] = useState<string | null>(null)
 const invitationInbox = useInvitationInbox()
 const assignmentInbox = useAssignmentInbox(activeHouseholdPersonId)
@@ -2068,7 +2152,7 @@ const mobileNavItems = [
     id: 'lists',
     label: 'Lists',
   },
-] as const
+].filter(item=>item.id==='meals'?can('recipes.view'):item.id==='lists'?can('lists.view'):item.id==='calendar'||item.id==='schedule'?can('calendar.view'):true) as ReadonlyArray<{id:'today'|'calendar'|'schedule'|'meals'|'lists';label:string}>
 
 type MobileNavId =
   (typeof mobileNavItems)[number]['id']
@@ -2110,11 +2194,11 @@ const mobileNavActiveId: MobileNavId =
             ? 'lists'
             : 'today'
 
-const mobileNavActiveIndex =
+const mobileNavActiveIndex = Math.max(0,
   mobileNavItems.findIndex(
     (item) =>
       item.id === mobileNavActiveId
-  )
+  ))
 
 const mobileNavPreviousIndex =
   (
@@ -3471,6 +3555,9 @@ const [lists, setLists] = useState<CalendarList[]>([])
 const [shoppingStores, setShoppingStores] = useState<ShoppingStore[]>([])
 const [storeFilter, setStoreFilter] = useState('all')
 const [shoppingStoreSettingsOpen, setShoppingStoreSettingsOpen] = useState(false)
+useEffect(()=>{
+  if(protectOwnerSettings&&!mobileSettingsOpen&&page!=='householdMembers'&&page!=='people'&&!shoppingStoreSettingsOpen&&!isEditingHome)lockOwnerSettings()
+},[protectOwnerSettings,mobileSettingsOpen,page,shoppingStoreSettingsOpen,isEditingHome,lockOwnerSettings])
 const [newShoppingStoreName, setNewShoppingStoreName] = useState('')
 const [storeSortBusy, setStoreSortBusy] = useState(false)
 const [listItemAddOpen, setListItemAddOpen] = useState(false)
@@ -5570,29 +5657,31 @@ useEffect(() => {
 }, [])
 
 useEffect(() => {
-  loadEvents()
-  loadPeople()
-  loadLists()
-  void loadShoppingStores()
-  loadMealPlans()
-  loadMealPlanItems()
-  loadRecipes()
+  if(can('calendar.view')){loadEvents();loadPeople()}
+  if(can('lists.view')){loadLists();void loadShoppingStores()}
+  if(can('recipes.view')){loadMealPlans();loadMealPlanItems();loadRecipes()}
+  // A linked profile can be added from another device while this member's
+  // calendar remains open. Refresh the household People slider on return.
+  const refreshPeople=()=>{if(document.visibilityState==='visible'&&can('calendar.view'))void loadPeople()}
+  window.addEventListener('focus',refreshPeople)
+  document.addEventListener('visibilitychange',refreshPeople)
+  return()=>{window.removeEventListener('focus',refreshPeople);document.removeEventListener('visibilitychange',refreshPeople)}
 }, [])
 
 
   async function loadEvents() {
     const response = await fetch('/api/events')
+    if(!response.ok){setEvents([]);return}
     const data = await response.json()
-
-    setEvents(data)
+    if(Array.isArray(data))setEvents(data)
   }
 
   async function loadPeople() {
   const response = await fetch('/api/people')
+  if(!response.ok){setPeople([]);return []}
   const data: Person[] = await response.json()
-
+  if(!Array.isArray(data)){setPeople([]);return []}
   setPeople(data)
-
   return data
 }
 
@@ -6462,9 +6551,9 @@ async function analyzeQuickAddPhoto() {
 
 async function loadMealPlans() {
   const response = await fetch('/api/meal-plans')
+  if(!response.ok){setMealPlans([]);return}
   const data = await response.json()
-
-  setMealPlans(data)
+  if(Array.isArray(data))setMealPlans(data)
 }
 
 async function loadMealPlanItems() {
@@ -14123,6 +14212,7 @@ return (
         ? 'active-sidebar-nav'
         : ''
     }`}
+    disabled={!can('calendar.view')}
     onClick={() => setPage('calendar')}
   >
     <span className="sidebar-nav-icon">▣</span>
@@ -14136,6 +14226,7 @@ return (
       ? 'active-sidebar-nav'
       : ''
   }`}
+  disabled={!can('recipes.view')}
   onClick={() => setPage('meals')}
 >
   <span className="sidebar-nav-icon">🍽</span>
@@ -14149,6 +14240,7 @@ return (
         ? 'active-sidebar-nav'
         : ''
     }`}
+    disabled={!can('lists.view')}
     onClick={() => setPage('lists')}
   >
     <span className="sidebar-nav-icon">✓</span>
@@ -14158,6 +14250,7 @@ return (
   <button
     type="button"
     className={`sidebar-nav-button ${page === 'invitations' ? 'active-sidebar-nav' : ''}`}
+    disabled={Boolean(personalMember)}
     onClick={() => setPage('invitations')}
   >
     <span className="sidebar-nav-icon" aria-hidden="true">✉</span>
@@ -14205,6 +14298,7 @@ return (
         ? 'active-sidebar-nav'
         : ''
     }`}
+    disabled={!can('settings.manage')}
     onClick={() => setPage('people')}
   >
     <span className="sidebar-nav-icon">👥</span>
@@ -14338,12 +14432,13 @@ return (
   <button
   type="button"
   className={`mobile-capture-button ${arneyPlusListening ? 'arney-plus-listening' : ''}`}
+  disabled={!canAdd}
   aria-label="Tap for Quick Add; hold to talk to Arney"
   aria-pressed={arneyPlusListening}
   style={{ touchAction: 'none' }}
-  onPointerDown={startCalendarAddHold}
-  onPointerUp={cancelCalendarAddHold}
-  onPointerCancel={abortCalendarAddHold}
+  onPointerDown={personalMember ? undefined : startCalendarAddHold}
+  onPointerUp={personalMember ? undefined : cancelCalendarAddHold}
+  onPointerCancel={personalMember ? undefined : abortCalendarAddHold}
   onContextMenu={(event) => {
     event.preventDefault()
   }}
@@ -16129,7 +16224,7 @@ createPortal(
 {mobileSettingsOpen && createPortal(
   <div
     className="mobile-settings-overlay"
-    onClick={() => setMobileSettingsOpen(false)}
+    onClick={() => {setMobileSettingsOpen(false);if(protectOwnerSettings&&page!=='householdMembers')lockOwnerSettings()}}
   >
     <section
       className="mobile-settings-panel"
@@ -16144,13 +16239,33 @@ createPortal(
           className="mobile-settings-close"
           type="button"
           aria-label="Close settings"
-          onClick={() => setMobileSettingsOpen(false)}
+          onClick={() => {setMobileSettingsOpen(false);if(protectOwnerSettings&&page!=='householdMembers')lockOwnerSettings()}}
         >
           ×
         </button>
       </div>
+      {protectOwnerSettings&&!settingsToken ? <form onSubmit={event=>void unlockOwnerSettings(event,settingsPinEnabled===false&&!settingsRecovery)} className="family-member-access-password">
+        {settingsPinEnabled===null?<p>Checking Settings protection…</p>:settingsPinEnabled===false&&!settingsRecovery?<button type="submit" className="mobile-settings-option" disabled={settingsBusy}>{settingsBusy?'Opening…':'Open Settings'}</button>:<>
+        <p>{settingsRecovery?'Use your Owner password to recover Settings access and change the PIN.':'Enter your four-digit Settings PIN.'}</p>
+        <label>{settingsRecovery?'Owner password':'Settings PIN'} <input type="password" inputMode={settingsRecovery?'text':'numeric'} autoComplete={settingsRecovery?'current-password':'off'} value={settingsPassword} onChange={event=>setSettingsPassword(settingsRecovery?event.target.value:event.target.value.replace(/\D/g,'').slice(0,4))} maxLength={settingsRecovery?200:4} required /></label>
+        <button type="submit" className="mobile-settings-option" disabled={settingsBusy||!settingsPassword||(!settingsRecovery&&settingsPassword.length!==4)}>{settingsBusy?'Unlocking…':'Unlock settings'}</button>
+        <button type="button" className="mobile-settings-option" onClick={()=>{setSettingsRecovery(!settingsRecovery);setSettingsPassword('');setSettingsError('')}}>{settingsRecovery?'Use PIN instead':'Forgot PIN? Use Owner password'}</button>
+        </>}
+        {settingsError&&<p role="alert">{settingsError}</p>}
+      </form> : <>
       <p>Manage your family calendar preferences.</p>
-      {familyAuthEnabled && (
+      {protectOwnerSettings&&<section className="family-member-access-member">
+        <button type="button" className="mobile-settings-option" onClick={()=>{setSettingsPinEdit(!settingsPinEdit);setNewSettingsPin('');setConfirmSettingsPin('');setSettingsError('')}}>Settings PIN · {settingsPinEnabled?'On':'Off'} <span aria-hidden="true">›</span></button>
+        {settingsPinEdit&&<div className="family-member-access-password">
+          <p>Protect Settings only. Your calendar remains available.</p>
+          <label>{settingsPinEnabled?'New PIN':'Create PIN'} <input type="password" inputMode="numeric" autoComplete="off" maxLength={4} value={newSettingsPin} onChange={event=>setNewSettingsPin(event.target.value.replace(/\D/g,'').slice(0,4))}/></label>
+          <label>Confirm PIN <input type="password" inputMode="numeric" autoComplete="off" maxLength={4} value={confirmSettingsPin} onChange={event=>setConfirmSettingsPin(event.target.value.replace(/\D/g,'').slice(0,4))}/></label>
+          <button type="button" className="mobile-settings-option" disabled={settingsBusy||newSettingsPin.length!==4||confirmSettingsPin.length!==4} onClick={()=>void saveSettingsPin()}>{settingsPinEnabled?'Change PIN':'Enable PIN'}</button>
+          {settingsPinEnabled&&<button type="button" className="mobile-settings-option" disabled={settingsBusy} onClick={()=>void saveSettingsPin(true)}>Turn off PIN</button>}
+          {settingsError&&<p role="alert">{settingsError}</p>}
+        </div>}
+      </section>}
+      {familyAuthEnabled && !personalMember && (
         <button
           className="mobile-settings-option"
           type="button"
@@ -16217,7 +16332,7 @@ createPortal(
         setMobileSettingsOpen(false)
         setShoppingStoreSettingsOpen(true)
         void loadShoppingStores()
-      }}>Shopping Stores <span aria-hidden="true">›</span></button>
+      }} disabled={!can('lists.view')}>Shopping Stores <span aria-hidden="true">›</span></button>
       <button
         className="mobile-settings-option"
         type="button"
@@ -16241,12 +16356,13 @@ createPortal(
         Customize Home
         <span aria-hidden="true">›</span>
       </button>
+      </>}
     </section>
   </div>,
   document.body
 )}
 
-      {page === 'householdMembers' && <HouseholdMembersSettings />}
+      {page === 'householdMembers' && <HouseholdMembersSettings settingsToken={settingsToken||undefined} onPeopleChanged={()=>{void loadPeople()}} onBack={protectOwnerSettings?()=>{setPageState('home');setMobileSettingsOpen(true)}:undefined} onClose={protectOwnerSettings?()=>{lockOwnerSettings();setPageState('home');setMobileSettingsOpen(false)}:undefined} />}
       {page === 'invitations' && (
         <div className="mobile-invitation-back">
           <button type="button" onClick={() => setPage('home')}>
@@ -24308,11 +24424,11 @@ onDrop={(event) => {
           assignmentInbox.notifications.length > 0
         }
       />
-      <HouseholdProfilePicker
+      {!personalMember && <HouseholdProfilePicker
         switchRequest={profileSwitchRequest}
         peopleRevision={profilePeopleRevision} onProfileCreated={handleProfileCreated}
         onProfileChange={handleHouseholdProfileChange}
-      />
+      />}
     </main>
   )
 }
