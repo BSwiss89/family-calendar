@@ -933,7 +933,7 @@ export async function startPrivateHouseholdGateway({
     if(!home)return
     if(!ownerDashboard||!requireSettingsVisit(request,response,home.householdId))return
     const {pin,confirmation}=request.body??{}
-    if(pin!==null&&(typeof pin!=='string'||!/^\\d{4}$/.test(pin)||pin!==confirmation))return response.status(400).json({error:'Enter and confirm four matching digits.'})
+    if(pin!==null&&(typeof pin!=='string'||!/^[0-9]{4}$/.test(pin)||pin!==confirmation))return response.status(400).json({error:'Enter and confirm four matching digits.'})
     setOwnerSettingsPin(identityDatabase,home.householdId,pin)
     for(const [key,visit] of settingsVisits)if(visit.householdId===home.householdId&&key!==request.get('x-family-settings-visit'))settingsVisits.delete(key)
     return response.json({pinEnabled:pin!==null})
