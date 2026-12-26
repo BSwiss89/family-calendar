@@ -85,7 +85,11 @@ type PermissionDraft = { action: string; enabled: boolean }
  * This page NEVER grants authority itself; the server checks the identity,
  * household membership, Owner password and requested action on each write.
  */
-export default function FamilyMemberAccessSettings({settingsToken,onPeopleChanged}: {settingsToken?:string;onPeopleChanged?:()=>void} = {}) {
+export default function FamilyMemberAccessSettings({settingsToken,onPeopleChanged,onDirectory}: {
+  settingsToken?:string
+  onPeopleChanged?:()=>void
+  onDirectory?:(members:AccessMember[])=>void
+} = {}) {
   const settingsHeaders=useCallback(() => settingsToken ? {'x-family-settings-visit':settingsToken} : undefined,[settingsToken])
   const [state, setState] = useState<'loading' | 'ready' | 'hidden' | 'error'>('loading')
   const [data, setData] = useState<AccessResponse | null>(null)
@@ -93,6 +97,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
   const [roleDrafts, setRoleDrafts] = useState<Record<number, string>>({})
   const [personDrafts, setPersonDrafts] = useState<Record<number, string>>({})
   const [permissionDrafts, setPermissionDrafts] = useState<Record<number, PermissionDraft>>({})
+  const [names, setNames] = useState<Record<number,string>>({})
   const [busyId, setBusyId] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -104,9 +109,12 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
       if (signal?.aborted) return
       if (!validResponse(result)) throw new Error('The household member response was invalid.')
       setData(result)
+      onDirectory?.(result.members)
+      setNames(Object.fromEntries(result.members.map(m => [m.userId, m.displayName])))
       setRoleDrafts(Object.fromEntries(result.members.map(m => [m.userId, m.memberType ?? ''])))
       setPersonDrafts(Object.fromEntries(result.members.map(m => [
-        m.userId, m.linkedPersonId === null ? '' : String(m.linkedPersonId),
+        m.userId, m.linkedPersonId !== null ? String(m.linkedPersonId)
+          : settingsToken && m.memberType === null ? 'new' : '',
       ])))
       setPermissionDrafts(Object.fromEntries(result.members.flatMap(member => {
         const first = PERMISSIONS.find(p => canConfigure(member.memberType, p))
@@ -124,7 +132,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
         setError(problem instanceof Error ? problem.message : 'Member access is unavailable.')
       }
     }
-  }, [settingsHeaders])
+  }, [settingsHeaders, settingsToken, onDirectory])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -132,7 +140,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
     return () => controller.abort()
   }, [load])
 
-  async function save(member: AccessMember, kind: 'type' | 'person' | 'permission') {
+  async function save(member: AccessMember, kind: 'type' | 'permission') {
     if (busyId !== null) return
     if (!settingsToken && !ownerPassword) {
       setError('Enter your Owner account password before saving changes.')
@@ -143,9 +151,6 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
       const memberType = roleDrafts[member.userId]
       if (memberType !== 'adult' && memberType !== 'child') return
       body = { ...body, memberType }
-    } else if (kind === 'person') {
-      const selected = personDrafts[member.userId] ?? ''
-      body = { ...body, personId: selected === '' ? null : Number(selected) }
     } else {
       const permission = permissionDrafts[member.userId]
       if (!permission) return
@@ -177,24 +182,56 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
     }catch(problem){setError(problem instanceof Error?problem.message:'Could not save profile role.')}
     finally{setBusyId(null)}
   }
-  async function createLinkedPerson(member: AccessMember) {
-    if(!settingsToken||busyId!==null||member.memberType===null||member.linkedPersonId!==null)return
-    if(!window.confirm('Create a People profile for '+member.displayName+' and link it to this account?'))return
-    setBusyId(member.userId);setError('');setNotice('')
-    let created=false
-    try{
-      const form=new FormData();form.set('name',member.displayName);form.set('color','#64748b')
-      const response=await fetch('/api/people',{method:'POST',credentials:'same-origin',cache:'no-store',body:form})
-      const person=await response.json()
-      if(!response.ok||!Number.isSafeInteger(person.id))throw new Error(person.error||'Could not create the profile. Choose an existing Person if one already exists.')
-      created=true
-      onPeopleChanged?.()
-      await requestJson('/api/households/members/'+member.userId+'/person',{method:'POST',headers:settingsHeaders(),body:JSON.stringify({personId:person.id})})
-      await load();setNotice('Profile created and linked. It will appear in the calendar People slider.')
-    }catch(problem){
-      if(created)await load()
-      setError(created?'The profile was created, but linking failed. Select the new Person and save the link.':problem instanceof Error?problem.message:'Could not create profile.')
-    }finally{setBusyId(null)}
+  async function saveLink(member:AccessMember) {
+    if (busyId !== null || !data) return
+    const id = member.userId
+    const selection = personDrafts[id]
+    const profile = data.availablePeople.find(row => String(row.id) === selection)
+    const create = selection === 'new'
+    const first = member.memberType === null
+    const role = roleDrafts[id]
+    if (first && (!settingsToken || !selection || !['adult','child'].includes(role))) return
+    if (!settingsToken && !ownerPassword) return setError('Enter your Owner account password.')
+    const name = names[id]?.trim()
+    if (create && (!settingsToken || !name || name.length > 50)) return setError('Choose a profile name up to 50 characters.')
+    if (selection && !create && !profile) return
+    const preset = member.memberType === 'owner' ? null : profile?.memberType ?? null
+    if (first && preset && preset !== role) return setError('Choose the same role as the saved profile.')
+    const destination = create ? 'Create “'+name+'” and link it to ' : profile ? 'Link “'+profile.name+'” to ' : 'Unlink the profile from '
+    const warning = preset ? ' This applies the saved '+preset+' role and replaces account permissions with the profile settings.' : ''
+    if (!window.confirm(destination+'@'+member.username+(first ? ' as '+role : '')+'?'+warning)) return
+    setBusyId(id)
+    setError('')
+    setNotice('')
+    let created = false
+    try {
+      let personId = profile?.id ?? null
+      if (create) {
+        const form = new FormData()
+        form.set('name',name)
+        form.set('color','#64748b')
+        const response = await fetch('/api/people',{method:'POST',credentials:'same-origin',cache:'no-store',body:form})
+        const person = await response.json()
+        if (!response.ok || !Number.isSafeInteger(person.id)) throw new Error(person.error || 'Could not create the profile.')
+        personId = person.id
+        created = true
+      }
+      await requestJson('/api/households/members/'+id+'/person', {
+        method:'POST',headers:settingsHeaders(),
+        body:JSON.stringify({personId, expectedPersonId:member.linkedPersonId, expectedPreset:preset,
+          ...(first ? {initialRole:role} : {}), ...(!settingsToken ? {ownerPassword} : {})}),
+      })
+      setOwnerPassword('')
+      await load()
+      setNotice('Profile setting saved for @'+member.username+'.')
+    } catch (problem) {
+      await load()
+      setError(created ? 'Profile created. Check the current link before retrying. Choose the existing profile if it is still unlinked.'
+        : problem instanceof Error ? problem.message : 'Could not save the profile link.')
+    } finally {
+      if (created) onPeopleChanged?.()
+      setBusyId(null)
+    }
   }
 
   if (state === 'hidden' || state === 'loading') return null
@@ -221,7 +258,9 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
       {!settingsToken && <SharedHomePinSettings ownerPassword={ownerPassword}
         clearOwnerPassword={() => setOwnerPassword('')} />}
       {settingsToken && <div>
-        <p>Set Adult or Child for every Person. Profiles without a login are saved for future account linking; choosing an avatar alone does not authorize actions.</p>
+        <p>Choose a role and a calendar profile for each new login. Profiles can also be used without a login. Selecting an avatar never changes account permissions.</p>
+        {data.availablePeople.some(person => !data.members.some(m => m.linkedPersonId === person.id)) &&
+          <h3>Profiles without a login</h3>}
         {data.availablePeople.filter(person=>!data.members.some(member=>member.linkedPersonId===person.id)).map(person=>{
           const kind=person.memberType??null
           const choices=PERMISSIONS.filter(permission=>canConfigure(kind,permission))
@@ -252,12 +291,22 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
         const role = roleDrafts[member.userId] ?? ''
         const person = personDrafts[member.userId] ?? ''
         const isBusy = busyId !== null
+        const setup = !!settingsToken && kind === null
+        const selected = data.availablePeople.find(p => String(p.id) === person)
+        const name = names[member.userId]?.trim() ?? ''
+        const duplicate = person === 'new' && data.availablePeople.some(p =>
+          p.name.trim().normalize().toLowerCase() === name.normalize().toLowerCase())
+        const conflict = setup && selected?.memberType && selected.memberType !== role
+        const unchanged = person === (member.linkedPersonId === null ? '' : String(member.linkedPersonId))
         return (
-          <section className="family-member-access-member" key={member.userId}
+          <section className="family-member-access-member" key={member.userId} id={"account-profile-"+member.userId}
             aria-label={'Account settings for ' + member.displayName}>
             <div className="family-member-access-heading">
-              <strong>{member.linkedPersonName??member.displayName}</strong>
+              <strong>{member.displayName}</strong>
               <span>@{member.username} · {kind ?? 'Not configured'}</span>
+            </div>
+            <div className="account-profile-status">
+              {member.linkedPersonName ? 'Calendar profile · '+member.linkedPersonName : 'No calendar profile linked'}
             </div>
             {kind !== 'owner' && (
               <div className="family-member-access-field">
@@ -271,31 +320,40 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
                   <option value="adult">Adult</option>
                   <option value="child">Child</option>
                 </select>
-                <button type="button" disabled={isBusy || !role || role === kind}
-                  onClick={() => void save(member, 'type')}>Save type</button>
+                {!setup && <button type="button" disabled={isBusy || !role || role === kind}
+                  onClick={() => void save(member, 'type')}>Save type</button>}
               </div>
             )}
             <div className="family-member-access-field">
               <label htmlFor={'family-member-person-' + member.userId}>Linked Person</label>
               <select id={'family-member-person-' + member.userId}
-                value={person} disabled={isBusy || kind === null}
+                value={person} disabled={isBusy || (!setup && kind === null)}
                 onChange={event => setPersonDrafts(previous => ({
                   ...previous, [member.userId]: event.target.value,
                 }))}>
-                <option value="">Not linked</option>
-                {data.availablePeople.map(profile => (
-                  <option key={profile.id} value={profile.id}
-                    disabled={data.members.some(other =>
-                      other.userId !== member.userId && other.linkedPersonId === profile.id)}>
-                    {profile.name}
+                {!setup && <option value="">Not linked</option>}
+                {settingsToken && <option value="new">Create a new profile</option>}
+                {data.availablePeople.map(profile => {
+                  const linked = data.members.find(other => other.linkedPersonId === profile.id)
+                  return <option key={profile.id} value={profile.id}
+                    disabled={!!linked && linked.userId !== member.userId}>
+                    {profile.name}{linked ? ' · @'+linked.username : profile.memberType ? ' · '+profile.memberType : ''}
                   </option>
-                ))}
+                })}
               </select>
-              <button type="button" disabled={isBusy || kind === null ||
-                  person === (member.linkedPersonId === null ? '' : String(member.linkedPersonId))}
-                onClick={() => void save(member, 'person')}>Save Person</button>
+              {person === 'new' && <>
+                <label htmlFor={'new-person-'+member.userId}>Profile name</label>
+                <input id={'new-person-'+member.userId} maxLength={50} value={names[member.userId] ?? ''}
+                  disabled={isBusy} onChange={event => setNames({...names,[member.userId]:event.target.value})}/>
+                {duplicate && <small>This name already exists. Select the existing profile or choose a different name.</small>}
+              </>}
+              {conflict && role && <small>This profile is set to {selected?.memberType}. Match the role or choose another profile.</small>}
+              <button type="button" disabled={isBusy || unchanged || (setup && (!role || !!conflict)) ||
+                  (person === 'new' && (!name || name.length > 50 || duplicate))}
+                onClick={() => void saveLink(member)}>
+                {setup ? 'Finish setup' : person === 'new' ? 'Create linked profile' : person ? 'Save Person' : 'Unlink profile'}
+              </button>
             </div>
-            {settingsToken && kind!==null && member.linkedPersonId===null && <p>Link an existing Person to show this account in the calendar's People slider. If there is no matching profile, <button type="button" disabled={isBusy} onClick={()=>void createLinkedPerson(member)}>Create linked profile</button>.</p>}
             {(kind === 'adult' || kind === 'child') && chosen && (
               <div className="family-member-access-field">
                 <label htmlFor={'family-member-action-' + member.userId}>Permission</label>

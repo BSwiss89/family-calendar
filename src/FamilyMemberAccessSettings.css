@@ -14,3 +14,8 @@
   .family-member-access-field { align-items: stretch; flex-direction: column; }
   .family-member-access-field select, .family-member-access-field button { width: 100%; }
 }
+.account-profile-jump { background: transparent; border: 0; padding: .4rem 0; min-height: 44px; text-align: left; font: inherit; font-weight: 650; color: #294eac; cursor: pointer; overflow-wrap: anywhere; }
+.account-profile-status { background: #eef3ff; color: #23457b; border-radius: .7rem; padding: .65rem .8rem; overflow-wrap: anywhere; }
+.family-member-access-member { scroll-margin-top: 5rem; min-width: 0; overflow-wrap: anywhere; }
+.family-member-access-field input { min-width: 0; box-sizing: border-box; max-width: 100%; min-height: 44px; font: inherit; padding: .6rem; border: 1px solid #b9c4d1; border-radius: .65rem; }
+.family-member-access-field small { flex-basis: 100%; color: #824412; }

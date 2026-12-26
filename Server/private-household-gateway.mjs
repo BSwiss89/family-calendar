@@ -1193,6 +1193,9 @@ export async function startPrivateHouseholdGateway({
           message === 'Permission enabled must be a boolean.') {
         return response.status(400).json({ error: 'Invalid member setting.' })
       }
+      if (message === 'Profile setup changed.') {
+        return response.status(409).json({error:'The account or profile changed. Review the current settings and try again.'})
+      }
       if (message.includes('UNIQUE constraint failed')) {
         return response.status(409).json({ error: 'This Person is already linked to an account.' })
       }
@@ -1268,6 +1271,11 @@ export async function startPrivateHouseholdGateway({
 
   app.post('/api/households/members/:id/person', parseMemberChange, (request, response) => {
     const personId = request.body?.personId
+    const {initialRole, expectedPersonId, expectedPreset} = request.body ?? {}
+    if (initialRole !== undefined && (!ownerDashboard || !['adult','child'].includes(initialRole) ||
+        expectedPersonId !== null || expectedPreset === undefined || personId == null)) {
+      return response.status(400).json({error:'Choose a role and profile for this new member.'})
+    }
     if (!request.body || !Object.hasOwn(request.body, 'personId') ||
         (personId !== null && (!Number.isSafeInteger(personId) || personId < 1))) {
       return response.status(400).json({ error: 'Choose an existing Person or Unlink.' })
@@ -1279,6 +1287,7 @@ export async function startPrivateHouseholdGateway({
         return setFamilyMemberPersonLink(identityDatabase, {
           householdId, serverVerifiedOwnerUserId: ownerUserId,
           targetUserId: memberUserId, personId, householdDatabase: calendarDb,
+          initialRole, expectedPersonId, expectedPreset,
         })
       } finally {
         calendarDb.close()

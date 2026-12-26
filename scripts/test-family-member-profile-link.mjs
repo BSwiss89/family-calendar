@@ -155,3 +155,36 @@ test('Adult/Child type changes preserve linked People but clear older permission
   assert.equal(canFamilyMemberAct(actor(adultA), 'members.invite'), false)
   assert.equal(canFamilyMemberAct(actor(adultA), 'events.edit'), false)
 })
+
+test('first role and existing profile link commit together or leave enrollment pending', t => {
+  const {identity,ownerA,adultA,childA,link,actor} = fixture(t)
+  identity.prepare('DELETE FROM family_member_access WHERE user_id=?').run(childA)
+  const setup = {initialRole:'child',expectedPersonId:null,expectedPreset:null}
+  link(adultA,1)
+  assert.throws(()=>link(childA,1,setup))
+  assert.throws(()=>link(childA,4,setup))
+  assert.throws(()=>link(childA,2,{...setup,serverVerifiedOwnerUserId:adultA}))
+  assert.throws(()=>link(ownerA,2,setup))
+  assert.equal(actor(childA),null)
+  link(childA,2,setup)
+  assert.equal(actor(childA).role,'child')
+  assert.equal(actor(childA).personId,2)
+  assert.throws(()=>link(childA,3,{...setup,initialRole:'adult'}))
+  assert.throws(()=>link(childA,null,{expectedPersonId:null}))
+  assert.equal(actor(childA).personId,2)
+  assert.equal(actor(childA).role,'child')
+})
+
+test('conflicting or changed presets cannot silently change a new account role', t => {
+  const {identity,childA,link,actor} = fixture(t)
+  identity.prepare('DELETE FROM family_member_access WHERE user_id=?').run(childA)
+  identity.exec(`INSERT INTO family_profile_role_presets
+    SELECT id,2,'Existing Child','child','{"lists.addItems":true}' FROM household_registry WHERE storage_id='family-a'`)
+  const setup = {initialRole:'child',expectedPersonId:null,expectedPreset:'child'}
+  assert.throws(()=>link(childA,2,{...setup,initialRole:'adult'}))
+  assert.throws(()=>link(childA,2,{...setup,expectedPreset:null}))
+  assert.equal(actor(childA),null)
+  link(childA,2,setup)
+  assert.equal(actor(childA).role,'child')
+  assert.equal(actor(childA).permissions.includes('lists.addItems'),true)
+})
