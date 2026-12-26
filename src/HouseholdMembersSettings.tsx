@@ -98,6 +98,7 @@ function dateLabel(time: number) {
 export default function HouseholdMembersSettings({settingsToken, onPeopleChanged,onBack,onClose}: {settingsToken?:string;onPeopleChanged?:()=>void;onBack?:()=>void;onClose?:()=>void} = {}) {
   const settingsHeaders=useCallback(() => settingsToken ? {'x-family-settings-visit':settingsToken} : undefined,[settingsToken])
   const [household, setHousehold] = useState<Household | null>(null)
+  const [directory, setDirectory] = useState<{userId:number;linkedPersonName:string|null}[]>([])
   const [members, setMembers] = useState<Member[]>([])
   const [invitations, setInvitations] = useState<PendingInvite[]>([])
   const [connectedFamilies, setConnectedFamilies] = useState<TrustedShareRecipient[]>([])
@@ -301,7 +302,7 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
                 <div className="household-settings-section-head">
                   <div>
                     <h2>Members</h2>
-                    <p>Only active people in this household are shown.</p>
+                    <p>Active logins in this household. Tap a profile to manage its link.</p>
                   </div>
                   <span className="household-settings-count">{members.length}</span>
                 </div>
@@ -314,6 +315,14 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
                       <div className="household-settings-member-info">
                         <strong>{member.displayName}</strong>
                         <span>@{member.username} · {member.role}</span>
+                        {settingsToken && directory.some(entry => entry.userId === member.userId) &&
+                          <button type="button" className="account-profile-jump" onClick={() => {
+                            document.getElementById('account-profile-'+member.userId)?.scrollIntoView({block:'start'})
+                          }}>
+                            {directory.find(entry => entry.userId === member.userId)?.linkedPersonName
+                              ? 'Profile · '+directory.find(entry => entry.userId === member.userId)?.linkedPersonName
+                              : 'Set up profile'} ›
+                          </button>}
                       </div>
                       {member.role === 'member' && (
                         <button type="button" className="household-settings-danger"
@@ -329,7 +338,7 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
                 </div>
               </div>
 
-              <FamilyMemberAccessSettings settingsToken={settingsToken} onPeopleChanged={onPeopleChanged} />
+              <FamilyMemberAccessSettings key={members.map(m=>m.userId).join(',')} onDirectory={setDirectory} settingsToken={settingsToken} onPeopleChanged={onPeopleChanged} />
 
               <div className="household-settings-card">
                 <h2>Invite a household member</h2>

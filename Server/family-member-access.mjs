@@ -231,6 +231,7 @@ export function setFamilyMemberPermission(database, {
 // events, assignments or photos are created, renamed or modified.
 export function setFamilyMemberPersonLink(identityDatabase, {
   householdId, serverVerifiedOwnerUserId, targetUserId, personId, householdDatabase,
+  initialRole, expectedPersonId, expectedPreset,
 }) {
   const home = requireHouseholdId(householdId)
   const target = requireId(targetUserId, 'target user')
@@ -245,7 +246,7 @@ export function setFamilyMemberPersonLink(identityDatabase, {
   try {
     assertOwner(identityDatabase, home, serverVerifiedOwnerUserId)
     const member = identityDatabase.prepare([
-      'SELECT m.role AS membershipRole, a.member_type AS memberType,',
+      'SELECT m.role AS membershipRole, a.member_type AS memberType, a.person_id AS personId,',
       'h.id AS householdKey FROM household_memberships m',
       'JOIN household_registry h ON h.id = m.household_id',
       'JOIN family_users u ON u.id = m.user_id',
@@ -256,6 +257,20 @@ export function setFamilyMemberPersonLink(identityDatabase, {
     ].join(' ')).get(home, target)
     if (!member || !['owner', 'member'].includes(member.membershipRole)) {
       throw new Error('Target must be an active household person account.')
+    }
+    // Check the previous mapping inside the same write transaction as the new link.
+    const currentId = member.personId !== null && householdDatabase.prepare(
+      'SELECT 1 FROM people WHERE id = ?'
+    ).get(member.personId) ? member.personId : null
+    if (expectedPersonId !== undefined && expectedPersonId !== currentId) {
+      throw new Error('Profile setup changed.')
+    }
+    if (initialRole !== undefined) {
+      if (member.membershipRole !== 'member' || member.memberType !== null ||
+          !['adult','child'].includes(initialRole) || personId === null) {
+        throw new Error('Profile setup changed.')
+      }
+      member.memberType = initialRole
     }
     if (member.membershipRole === 'member' &&
         !['adult', 'child'].includes(member.memberType)) {
@@ -282,6 +297,10 @@ export function setFamilyMemberPersonLink(identityDatabase, {
     // The reviewed gateway refuses deletion of a Person with a saved preset.
     if(personId!==null&&member.membershipRole==='member'){
       const preset=identityDatabase.prepare('SELECT member_type,grants_json FROM family_profile_role_presets WHERE household_id=? AND person_id=?').get(member.householdKey,personId)
+      if ((initialRole !== undefined && preset && preset.member_type !== initialRole) ||
+          (expectedPreset !== undefined && (preset?.member_type ?? null) !== expectedPreset)) {
+        throw new Error('Profile setup changed.')
+      }
       if(preset){
         identityDatabase.prepare('UPDATE family_member_access SET member_type=? WHERE household_id=? AND user_id=?').run(preset.member_type,member.householdKey,target)
         identityDatabase.prepare('DELETE FROM family_member_grants WHERE household_id=? AND user_id=?').run(member.householdKey,target)
