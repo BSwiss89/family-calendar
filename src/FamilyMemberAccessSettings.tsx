@@ -22,6 +22,7 @@ const PERMISSIONS: Permission[] = [
   { action: 'events.edit', label: 'Edit events' },
   { action: 'events.delete', label: 'Delete events' },
   { action: 'lists.view', label: 'View household lists' },
+  { action: 'lists.addItems', label: 'Add items to shopping lists' },
   { action: 'lists.edit', label: 'Edit shopping lists' },
   { action: 'tasks.view', label: 'View tasks' },
   { action: 'tasks.completeAssigned', label: 'Complete assigned tasks' },
@@ -33,6 +34,7 @@ const PERMISSIONS: Permission[] = [
 ]
 
 function canConfigure(memberType: MemberType, permission: Permission): boolean {
+  if (permission.action === 'lists.addItems') return memberType === 'child'
   return memberType === 'adult' || (memberType === 'child' && !permission.adultOnly)
 }
 

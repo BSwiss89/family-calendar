@@ -54,7 +54,7 @@ function validPath(method, originalUrl) {
 }
 
 /** Returns a list of permissions, or null to deny an unknown API route. */
-export function requiredFamilyMemberActions(method, originalUrl) {
+export function requiredFamilyMemberActions(method, originalUrl, {personalAccount = false} = {}) {
   const route = validPath(method, originalUrl)
   if (!route) return null
   if (method === 'GET' || method === 'HEAD') {
@@ -88,7 +88,8 @@ export function requiredFamilyMemberActions(method, originalUrl) {
     if (route === '/api/shared-events/invite') return ['events.create']
     if (/^\/api\/shared-events\/[1-9][0-9]*\/respond$/.test(route)) return ['events.edit']
     if (/^\/api\/shared-events\/[1-9][0-9]*\/revoke$/.test(route)) return ['events.delete']
-    if (route === '/api/lists' || /^\/api\/lists\/[1-9][0-9]*\/(items|organize|sort-stores)$/.test(route) ||
+    if (/^\/api\/lists\/[1-9][0-9]*\/items$/.test(route)) return [personalAccount ? 'lists.addItems' : 'lists.edit']
+    if (route === '/api/lists' || /^\/api\/lists\/[1-9][0-9]*\/(organize|sort-stores)$/.test(route) ||
       route === '/api/shopping-stores') return ['lists.edit']
     if (route === '/api/recipes') return ['recipes.edit']
     if (route === '/api/people') return ['settings.manage']
@@ -141,9 +142,12 @@ export function authorizeFamilyMemberApiRequest(identityDatabase, {
     householdId, serverVerifiedUserId,
   })
   if (!member) return { allowed: false, reason: 'unconfigured-or-revoked' }
-  const required = requiredFamilyMemberActions(method, originalUrl)
+  const required = requiredFamilyMemberActions(method, originalUrl, {personalAccount: true})
   if (!required) return { allowed: false, reason: 'unreviewed-route' }
-  if (!required.every(action => canFamilyMemberAct(member, action))) {
+  if (!required.every(action => action === 'lists.addItems'
+    ? canFamilyMemberAct(member, 'lists.edit') ||
+      (canFamilyMemberAct(member, 'lists.view') && canFamilyMemberAct(member, action))
+    : canFamilyMemberAct(member, action))) {
     return { allowed: false, reason: 'permission-denied' }
   }
   return { allowed: true, memberType: member.role }

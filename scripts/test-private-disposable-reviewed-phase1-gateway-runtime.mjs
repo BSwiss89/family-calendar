@@ -788,6 +788,22 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
   for (const route of ['/api/lists','/api/recipes','/api/meal-plans','/api/meal-plan-items']) {
     assert.equal((await get(route,child.cookie)).response.status,200,route)
   }
+  const delegation = '/api/households/child-list-addition'
+  const grant = {childId:child.id, enabled:true, password}
+  const createdList = await post('/api/lists', {name:'Household groceries'}, owner)
+  assert.equal(createdList.response.status,201)
+  const addItem = () => post('/api/lists/'+createdList.content.id+'/items',{text:'Milk'},child.cookie)
+  assert.equal((await addItem()).response.status,403)
+  assert.equal((await get(delegation,child.cookie)).response.status,403)
+  assert.equal((await post(delegation,grant,child.cookie)).response.status,403)
+  assert.deepEqual((await get(delegation,adult.cookie)).content.children.map(c=>c.userId),[child.id])
+  assert.equal((await post(delegation,{...grant,action:'lists.edit'},adult.cookie)).response.status,400)
+  assert.equal((await post(delegation,{...grant,password:'wrong'},adult.cookie)).response.status,403)
+  assert.equal((await post(delegation,grant,adult.cookie)).response.status,200)
+  assert.equal((await addItem()).response.status,201)
+  assert.equal((await post('/api/lists',{name:'Denied while adding'},child.cookie)).response.status,403)
+  assert.equal((await post(delegation,{...grant,enabled:false},adult.cookie)).response.status,200)
+  assert.equal((await addItem()).response.status,403)
   assert.equal((await post('/api/lists',{name:'Denied child list'},child.cookie)).response.status,403)
   assert.equal((await post('/api/recipes',{name:'Denied child recipe'},child.cookie)).response.status,403)
   for (const [action,route] of [['lists.view','/api/lists'],['recipes.view','/api/meal-plans']]) {

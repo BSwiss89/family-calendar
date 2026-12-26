@@ -45,6 +45,7 @@ import { createIndependentHouseholdInvitationTables, issueIndependentHouseholdIn
 } from './independent-household-invitations.mjs'
 import { listHouseholdMembers } from './household-member-directory.mjs'
 import { createFamilyMemberAccessTables, getFamilyMemberAuthorization, getVerifiedFamilyMemberAuthorization,
+  childListOptions, setChildListAddition,
   setFamilyMemberType, setFamilyMemberPersonLink, setFamilyMemberPermission, FAMILY_ACTIONS, canFamilyMemberAct, readFamilyProfilePreset,saveFamilyProfilePreset,
 } from './family-member-access.mjs'
 import { createOwnerPasswordStepUp } from './family-owner-step-up.mjs'
@@ -1204,6 +1205,40 @@ export async function startPrivateHouseholdGateway({
   }
 
   const parseMemberChange = express.json({ limit: '8kb' })
+  if (ownerDashboard) {
+    const path = '/api/households/child-list-addition'
+    app.get(path, (request, response) => {
+      response.set('Cache-Control', 'no-store')
+      const home = trustedHousehold(request, response)
+      if (!home) return
+      const children = childListOptions(identityDatabase, home.householdId, request.familyAccount.user_id)
+      if (!children) return response.sendStatus(403)
+      response.json({children})
+    })
+    app.post(path, parseMemberChange, async (request, response) => {
+      response.set('Cache-Control', 'no-store')
+      const home = trustedHousehold(request, response)
+      if (!home) return
+      const adultId = request.familyAccount.user_id
+      const {childId, enabled, password} = request.body ?? {}
+      if (!Number.isSafeInteger(childId) || childId <= 0 || typeof enabled !== 'boolean' ||
+          typeof password !== 'string' || Object.keys(request.body).length !== 3) return response.sendStatus(400)
+      try {
+        if (!childListOptions(identityDatabase, home.householdId, adultId)) return response.sendStatus(403)
+        const check = await ownerPasswordStepUp.verify(identityDatabase, {serverVerifiedUserId: adultId, password})
+        if (check.status === 'limited') return response.sendStatus(429)
+        if (check.status === 'busy') return response.sendStatus(503)
+        if (check.status !== 'verified' ||
+            !setChildListAddition(identityDatabase, home.householdId, adultId, childId, enabled)) {
+          return response.sendStatus(403)
+        }
+        response.json({ok:true})
+      } catch {
+        response.sendStatus(503)
+      }
+    })
+  }
+
   app.post('/api/households/people/:id/role',parseMemberChange,(request,response)=>{
     return ownerOnlyMembershipAction(request,response,householdId=>{
       const id=decimalPathId(request.params.id)
