@@ -438,6 +438,7 @@ export async function startPrivateHouseholdGateway({
   phase1OwnerPilotOnly = false,
   // Restore the original SPA for Owners while retaining the strict pilot gate.
   ownerDashboard = false,
+  registryOperatorId = null,
   // Trusted, opt-in fixed localhost port for future guarded TEST portproxy only.
   // Does not modify routes or allow public listening; default 0 stays ephemeral.
   trustedPhase1GatewayPort = null,
@@ -751,6 +752,23 @@ export async function startPrivateHouseholdGateway({
     identityDatabase, serverDirectory, storageRoot,
     trustedAdministratorUserIds: independentHouseholdAdministratorUserIds,
     activateReviewedHousehold,
+    registryOperatorId,
+    checkBackend: async householdId => {
+      const port = portByHousehold.get(householdId)
+      const token = tokensByHousehold.get(householdId)
+      if (!port || !token || !admittedBySupervisor()) return false
+      await verifyBindingOnce(householdId, port, token)
+      const response = await fetch('http://127.0.0.1:' + port + '/api/health', {
+        headers: { [PRIVATE_UPSTREAM_HEADER]: token },
+        redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(1500),
+      })
+      if (response.status !== 200) {
+        await response.body?.cancel()
+        return false
+      }
+      return (await response.json()).status === 'ok' && admittedBySupervisor() &&
+        portByHousehold.get(householdId) === port && tokensByHousehold.get(householdId) === token
+    },
     // Enrollment can add a verified private backend after initial boot.
     // Always derive operator status from the current trusted route map.
     getRoutedHouseholdIds: () => [...portByHousehold.keys()],

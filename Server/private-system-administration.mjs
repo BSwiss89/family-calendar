@@ -63,6 +63,44 @@ export function listPrivateOperatorHouseholdOverview(db, {
   }
 }
 
+// Reporting only. Activation and invite management still require the
+// original issuer-scoped list, even for the registry operator.
+function registryRows(db, routes) {
+  const routed = new Set(routes)
+  return db.prepare(`
+    SELECT h.storage_id AS householdId, h.display_name AS displayName,
+           a.household_id IS NOT NULL AS approved
+    FROM household_registry h
+    LEFT JOIN private_activated_households a ON a.household_id = h.id
+    WHERE h.disabled = 0
+    ORDER BY h.display_name COLLATE NOCASE, h.storage_id
+  `).all().map(({householdId, displayName, approved}) => ({
+    householdId, displayName,
+    state: routed.has(householdId) ? 'configured-route'
+      : approved || householdId === 'primary-family' ? 'approved-unrouted' : 'pending-activation',
+    ...ownerMetadata(db, householdId),
+  }))
+}
+
+async function checkRoutes(rows, checkBackend) {
+  if (!checkBackend) return
+  const queue = rows.filter(row => row.state === 'configured-route').values()
+  // Bound parallel checks and leave any untested routes explicitly unknown.
+  const deadline = Date.now() + 7000
+  async function worker() {
+    for (const row of queue) {
+      if (Date.now() >= deadline) return
+      try {
+        row.health = await checkBackend(row.householdId) === true ? 'online' : 'unavailable'
+      } catch {
+        row.health = 'unavailable'
+      }
+      row.checkedAt = Date.now()
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, worker))
+}
+
 function isTrustedAdmin(db, serverVerifiedId, allowlist) {
   return Number.isSafeInteger(serverVerifiedId) && serverVerifiedId > 0 &&
     Array.isArray(allowlist) && allowlist.includes(serverVerifiedId) &&
@@ -76,6 +114,7 @@ export function installPrivateSystemAdministrator(app, {
   identityDatabase, serverDirectory, trustedAdministratorUserIds,
   routedHouseholdIds = [],
   getRoutedHouseholdIds = () => routedHouseholdIds,
+  registryOperatorId = null, checkBackend = null,
   storageRoot = null,
   activateReviewedHousehold = null,
 }) {
@@ -117,15 +156,23 @@ export function installPrivateSystemAdministrator(app, {
   app.get('/system-admin/styles.css', operatorOnly, pagePolicy, (_req, res) =>
     res.sendFile(path.join(ui, 'system-admin.css')))
 
-  app.get('/api/admin/household-overview', operatorOnly, (request, response) => {
+  app.get('/api/admin/household-overview', operatorOnly, async (request, response) => {
     try {
+      const routes = getRoutedHouseholdIds()
       const overview = listPrivateOperatorHouseholdOverview(identityDatabase, {
         serverVerifiedAdministratorUserId: request.familyAccount.user_id,
         trustedAdministratorUserIds,
         // A newly enrolled family can be routed AFTER gateway startup.
         // Never cache the original boot-time route list for operator views.
-        routedHouseholdIds: getRoutedHouseholdIds(),
+        routedHouseholdIds: routes,
       })
+      if (registryOperatorId === request.familyAccount.user_id) {
+        overview.households = registryRows(identityDatabase, routes)
+      }
+      await checkRoutes(overview.households, checkBackend)
+      if (!isTrustedAdmin(identityDatabase, request.familyAccount.user_id, trustedAdministratorUserIds)) {
+        return response.sendStatus(403)
+      }
       response.json(overview)
     } catch (error) {
       console.error('Private system dashboard metadata unavailable:', error?.message)
