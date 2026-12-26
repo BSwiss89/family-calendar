@@ -6,7 +6,7 @@ import { createHouseholdMembershipTables } from './household-memberships.mjs'
 
 export const FAMILY_ACTIONS = Object.freeze([
   'calendar.view', 'events.create', 'events.edit', 'events.delete',
-  'lists.view', 'lists.edit', 'tasks.view', 'tasks.completeAssigned',
+  'lists.view', 'lists.edit', 'lists.addItems', 'tasks.view', 'tasks.completeAssigned',
   'invitations.respondOwn', 'notifications.acknowledgeOwn',
   'notifications.receiveOwn',
   'events.joinOwn', 'events.leaveOwn',
@@ -148,6 +148,52 @@ export function setFamilyMemberType(database, {
   }
 }
 
+function writeGrant(database, targetUserId, householdKey, action, enabled) {
+  database.prepare([
+    'INSERT INTO family_member_grants(user_id, household_id, action, enabled)',
+    'VALUES (?, ?, ?, ?) ON CONFLICT(user_id, household_id, action)',
+    'DO UPDATE SET enabled = excluded.enabled',
+  ].join(' ')).run(targetUserId, householdKey, action, enabled ? 1 : 0)
+}
+
+// Adult delegation is deliberately narrower than the Owner settings API.
+export function childListOptions(db, householdId, adultId) {
+  const actor = getFamilyMemberAuthorization(db, { householdId, serverVerifiedUserId: adultId })
+  if (actor?.role !== 'adult' || !actor.permissions.includes('lists.view')) return null
+  const children = db.prepare(`SELECT a.user_id AS userId, u.username
+    FROM family_member_access a
+    JOIN household_registry h ON h.id = a.household_id
+    JOIN household_memberships m ON m.user_id = a.user_id AND m.household_id = h.id
+    JOIN family_users u ON u.id = a.user_id
+    WHERE h.storage_id = ? AND a.member_type = 'child' AND m.role = 'member'
+      AND u.account_kind = 'person' AND u.disabled = 0 AND h.disabled = 0 AND m.disabled = 0
+    ORDER BY u.username`).all(householdId)
+  return children.map(({userId, username}) => {
+    const {permissions} = getFamilyMemberAuthorization(db, {householdId, serverVerifiedUserId: userId})
+    return {userId, username, enabled: permissions.includes('lists.addItems'),
+      canView: permissions.includes('lists.view'), fullEdit: permissions.includes('lists.edit')}
+  })
+}
+
+export function setChildListAddition(db, householdId, adultId, childId, enabled) {
+  if (typeof enabled !== 'boolean') return false
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const child = childListOptions(db, householdId, adultId)?.find(row => row.userId === childId)
+    if (!child || (enabled && (!child.canView || child.fullEdit))) {
+      db.exec('ROLLBACK')
+      return false
+    }
+    const home = db.prepare('SELECT id FROM household_registry WHERE storage_id = ?').get(householdId)
+    writeGrant(db, childId, home.id, 'lists.addItems', enabled)
+    db.exec('COMMIT')
+    return true
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
 export function setFamilyMemberPermission(database, {
   householdId, serverVerifiedOwnerUserId, targetUserId, action, enabled,
 }) {
@@ -170,11 +216,7 @@ export function setFamilyMemberPermission(database, {
     if (row.memberType === 'child' && ADULT_ONLY.has(action)) {
       throw new Error('Adult administrative permission requires an Adult account.')
     }
-    database.prepare([
-      'INSERT INTO family_member_grants(user_id, household_id, action, enabled)',
-      'VALUES (?, ?, ?, ?) ON CONFLICT(user_id, household_id, action)',
-      'DO UPDATE SET enabled = excluded.enabled',
-    ].join(' ')).run(targetUserId, row.householdKey, action, enabled ? 1 : 0)
+    writeGrant(database, targetUserId, row.householdKey, action, enabled)
     database.exec('COMMIT')
   } catch (error) {
     database.exec('ROLLBACK')

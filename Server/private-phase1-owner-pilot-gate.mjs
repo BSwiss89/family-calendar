@@ -59,6 +59,7 @@ export function classifyPrivatePhase1PilotRoute(method, originalUrl, role, {owne
   if(role==='member'){
     if(!ownerDashboard)return 'denied'
     if((method==='GET'||method==='HEAD')&&['/api/households','/api/households/my-member-access'].includes(pathname))return 'allowed'
+    if (pathname === '/api/households/child-list-addition' && ['GET','POST'].includes(method)) return 'allowed'
     if(pathname.startsWith('/api/households/')||pathname.startsWith('/api/admin/')||pathname==='/phase1'||pathname==='/my-household'||pathname.startsWith('/system-admin')||pathname.startsWith('/auth/'))return 'denied'
     // Reuse the reviewed dashboard surface only. The downstream member
     // permission middleware checks the current grants for EVERY data action.

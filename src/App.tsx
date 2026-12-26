@@ -1,3 +1,4 @@
+import ChildListAccess from './ChildListAccess'
 import { normalizePersonPhoto } from './normalizePersonPhoto'
 import { getHomeWeatherScene, type HomeWeatherPeriod } from './homeWeatherScene'
 import {
@@ -1799,8 +1800,9 @@ export type PersonalMemberAccess = {memberType:'adult'|'child';allowedActions:st
 
 function App({personalMember,protectOwnerSettings=false}: {personalMember?:PersonalMemberAccess;protectOwnerSettings?:boolean} = {}) {
   const can = (action:string) => !personalMember || personalMember.allowedActions.includes(action)
-  const canAdd = can('events.create') || can('lists.edit') || can('recipes.edit')
   const editLists = can('lists.edit')
+  const addListItems = editLists || (can('lists.view') && can('lists.addItems'))
+  const canAdd = can('events.create') || addListItems || can('recipes.edit')
   const editMeals = can('recipes.edit')
   const addGroceries = editLists && can('lists.view')
 
@@ -2451,6 +2453,7 @@ function finishMobileNavGesture(
 
   if (!shouldChange) {
     if (shouldOpenMenu) {
+      setQuickAddOpen(false)
       setMobileNavMenuOpen(
         (current) => !current
       )
@@ -14383,6 +14386,7 @@ return (
         event.key === ' '
       ) {
         event.preventDefault()
+        setQuickAddOpen(false)
         setMobileNavMenuOpen(
           (current) => !current
         )
@@ -14455,6 +14459,7 @@ return (
       return
     }
 
+    setMobileNavMenuOpen(false)
     setQuickAddOpen(true)
   }}
 >
@@ -15157,7 +15162,7 @@ return (
             </span>
           </button>}
 
-          {editLists && <button
+          {addListItems && <button
   className="quick-add-option"
   type="button"
   onClick={() => {
@@ -15552,7 +15557,7 @@ createPortal(
   )}
 
 
-  {quickListOpen &&
+  {addListItems && quickListOpen &&
   createPortal(
     <div
       className="quick-add-overlay"
@@ -20372,6 +20377,7 @@ onContextMenu={(event) => {
       '(max-width: 760px)'
     ).matches
   ) {
+    setMobileNavMenuOpen(false)
     setQuickAddOpen(true)
     return
   }
@@ -23810,6 +23816,7 @@ onDrop={(event) => {
           Shared lists for groceries, chores, shopping,
           packing, and more.
         </p>
+        {personalMember?.memberType === 'adult' && <ChildListAccess />}
       </div>
     </div>
 
@@ -24159,7 +24166,7 @@ onDrop={(event) => {
                     </button>
                   </div>
 
-                  {editLists && <div className="list-compact-actions">
+                  {addListItems && <div className="list-compact-actions">
                     <button className="list-add-primary" type="button" onClick={() => {
                       setNewListItemText('')
                       setNewListItemCategory('General')
@@ -24167,12 +24174,12 @@ onDrop={(event) => {
                       setListMoreOpen(false)
                       setListItemAddOpen(true)
                     }}>+ Add Item</button>
-                    {storeSortingEnabled && <button className="list-ask-arney"
+                    {editLists && storeSortingEnabled && <button className="list-ask-arney"
                       type="button" disabled={storeSortBusy}
                       onClick={() => void sortListByStores(selectedList.id, true)}>
                       {storeSortBusy ? 'Sorting…' : '✦ Ask Arney'}
                     </button>}
-                    <div className="list-more-control">
+                    {editLists && <div className="list-more-control">
                       <button className="list-more-button" type="button"
                         aria-haspopup="menu" aria-expanded={listMoreOpen}
                         onClick={() => setListMoreOpen(open => !open)}>••• More</button>
@@ -24201,7 +24208,7 @@ onDrop={(event) => {
                         <button role="menuitem" type="button" disabled={!selectedList.items.some(item => item.completed)}
                           onClick={() => {setListMoreOpen(false);void clearCompletedItems()}}>Clear completed</button>
                       </div>}
-                    </div>
+                    </div>}
                   </div>}
 
                   <datalist id="list-category-suggestions">
@@ -24353,7 +24360,7 @@ onDrop={(event) => {
         </div>,
         document.body
       )}
-    {selectedListId !== null && listItemAddOpen && createPortal(
+    {addListItems && selectedListId !== null && listItemAddOpen && createPortal(
       <div className="list-item-add-overlay" onClick={() => setListItemAddOpen(false)}>
         <section className="list-item-add-sheet" role="dialog" aria-modal="true"
           aria-labelledby="list-item-add-heading" onClick={event => event.stopPropagation()}>

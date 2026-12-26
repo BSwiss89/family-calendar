@@ -6,7 +6,7 @@ import {
   registerHousehold, grantHouseholdMembership, lookupGrantedHouseholdForSessionUser,
 } from '../Server/household-memberships.mjs'
 import {
-  createFamilyMemberAccessTables, setFamilyMemberType, setFamilyMemberPermission,
+  childListOptions, setChildListAddition, createFamilyMemberAccessTables, setFamilyMemberType, setFamilyMemberPermission,
   setFamilyMemberPersonLink,
 } from '../Server/family-member-access.mjs'
 import {
@@ -714,4 +714,43 @@ test('restored Owner dashboard permits only canonical private media and approved
     assert.equal(classifyPrivatePhase1PilotRoute('GET',route,'owner',dashboard),'allowed')
     assert.equal(classifyPrivatePhase1PilotRoute('GET',route,'operator',dashboard),'denied')
   }
+})
+
+test('adult can delegate only item addition within the household and revoke it immediately', t => {
+  const {db, adultId, childId, ownerId, outsiderId} = fixture(t)
+  const home = 'family-a'
+  const allow = (method, originalUrl) => authorizeFamilyMemberApiRequest(db, {
+    householdId: home, serverVerifiedUserId: childId, method, originalUrl,
+  }).allowed
+  const item = '/api/lists/4/items'
+  assert.equal(childListOptions(db, home, childId), null)
+  assert.equal(childListOptions(db, home, outsiderId), null)
+  assert.deepEqual(childListOptions(db, home, adultId).map(c => c.userId), [childId])
+  assert.equal(setChildListAddition(db, home, adultId, outsiderId, true), false)
+  assert.equal(setChildListAddition(db, home, childId, childId, true), false)
+  assert.equal(setChildListAddition(db, home, adultId, adultId, true), false)
+  assert.equal(setChildListAddition(db, 'family-b', adultId, childId, true), false)
+  assert.equal(allow('POST', item), false)
+  assert.equal(setChildListAddition(db, home, adultId, childId, true), true)
+  assert.equal(allow('POST', item), true)
+  for (const [method, route] of [
+    ['POST','/api/lists'], ['POST','/api/lists/4/organize'], ['POST','/api/lists/4/sort-stores'],
+    ['PUT','/api/list-items/2'], ['DELETE','/api/list-items/2'], ['DELETE','/api/lists/4'],
+    ['POST',item+'?x=1'], ['POST',item+'/'],
+  ]) assert.equal(allow(method, route), false, route)
+  assert.equal(setChildListAddition(db, home, adultId, childId, false), true)
+  assert.equal(allow('POST', item), false)
+  const grant = (action, enabled) => setFamilyMemberPermission(db, {
+    householdId:home, serverVerifiedOwnerUserId:ownerId, targetUserId:childId, action, enabled,
+  })
+  grant('lists.addItems', true)
+  assert.equal(allow('POST', item), true)
+  grant('lists.view', false)
+  assert.equal(allow('POST', item), false)
+  grant('lists.view', true)
+  grant('lists.edit', true)
+  assert.equal(setChildListAddition(db, home, adultId, childId, false), true)
+  assert.equal(allow('POST', item), true)
+  db.prepare('UPDATE household_memberships SET disabled=1 WHERE user_id=?').run(adultId)
+  assert.equal(setChildListAddition(db, home, adultId, childId, true), false)
 })
