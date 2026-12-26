@@ -15029,7 +15029,7 @@ return (
   )}
 
 
-{canAdd && quickAddOpen &&
+{quickAddOpen && canAdd &&
   createPortal(
     <div
       className="quick-add-overlay"

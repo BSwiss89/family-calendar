@@ -892,8 +892,8 @@ test('two invited Owners activate into isolated real localhost backends without 
     })).payload.memberType, 'child')
     assert.equal((await request('/api/events', { cookie: childCookie })).status, 200)
     assert.equal((await request('/api/people', { cookie: childCookie })).status, 200)
-    assert.equal((await request('/api/lists', { cookie: childCookie })).status, 403,
-      'Child has no list-view grant by default')
+    assert.equal((await request('/api/lists', { cookie: childCookie })).status, 200,
+      'Child can read household lists by default')
     const childHome = await request('/api/auth/device-profile', {
       cookie: childCookie, body: { kind: 'home' },
     })
