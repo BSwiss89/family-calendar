@@ -1800,6 +1800,9 @@ export type PersonalMemberAccess = {memberType:'adult'|'child';allowedActions:st
 function App({personalMember,protectOwnerSettings=false}: {personalMember?:PersonalMemberAccess;protectOwnerSettings?:boolean} = {}) {
   const can = (action:string) => !personalMember || personalMember.allowedActions.includes(action)
   const canAdd = can('events.create') || can('lists.edit') || can('recipes.edit')
+  const editLists = can('lists.edit')
+  const editMeals = can('recipes.edit')
+  const addGroceries = editLists && can('lists.view')
 
   const today = new Date()
   const emojiCalendar = useCalendarEmojiMarkers()
@@ -2860,6 +2863,7 @@ function renderMobileMealPlannerDay(
                 {meal ? (
                   <button
                     type="button"
+                    disabled={!editMeals && meal.recipeId === null}
                     className="meal-planner-meal meal-planner-matrix-meal mobile-meal-planner-meal"
                     onClick={() => {
                       if (
@@ -2894,7 +2898,7 @@ function renderMobileMealPlannerDay(
                       )}
                     </div>
                   </button>
-                ) : (
+                ) : editMeals && (
                   <button
                     type="button"
                     className="meal-planner-matrix-empty mobile-meal-planner-empty"
@@ -6598,6 +6602,10 @@ function openMealPlanForm(
 function openEditMealPlanForm(
   meal: MealPlanItem
 ) {
+  if (!editMeals) {
+    if (meal.recipeId !== null) openRecipeDetails(meal.recipeId)
+    return
+  }
   setMealPlanFormSource('planner')
   setEditingMealPlanItemId(meal.id)
   setMealPlanDeleteConfirmOpen(false)
@@ -14429,7 +14437,7 @@ return (
     </span>
   </div>
 
-  <button
+  {canAdd && <button
   type="button"
   className={`mobile-capture-button ${arneyPlusListening ? 'arney-plus-listening' : ''}`}
   disabled={!canAdd}
@@ -14451,7 +14459,7 @@ return (
   }}
 >
   {arneyPlusListening ? '🎙' : '+'}
-</button>
+</button>}
 </div>
 
 {aiCommandOpen &&
@@ -15021,7 +15029,7 @@ return (
   )}
 
 
-{quickAddOpen &&
+{quickAddOpen && canAdd &&
   createPortal(
     <div
       className="quick-add-overlay"
@@ -15060,7 +15068,7 @@ return (
         </div>
 
         <div className="quick-add-options">
-          <button
+          {can('events.create') && <button
             className="quick-add-option"
             type="button"
             
@@ -15124,9 +15132,9 @@ return (
                 Add something to the calendar
               </small>
             </span>
-          </button>
+          </button>}
 
-          <button
+          {editLists && <button
             className="quick-add-option"
             type="button"
             onClick={() => {
@@ -15147,9 +15155,9 @@ return (
               <strong>Create List</strong>
               <small>Start a new shared list</small>
             </span>
-          </button>
+          </button>}
 
-          <button
+          {editLists && <button
   className="quick-add-option"
   type="button"
   onClick={() => {
@@ -15178,9 +15186,9 @@ return (
     <strong>Add List Item</strong>
     <small>Add an item to a list</small>
   </span>
-</button>
+</button>}
 
-          <button
+          {editMeals && <button
   className="quick-add-option"
   type="button"
   onClick={() => {
@@ -15205,9 +15213,9 @@ return (
     <strong>Add Recipe</strong>
     <small>Add a new recipe</small>
   </span>
-</button>
+</button>}
 
-          <button
+          {personalMember?.memberType !== 'child' && <button
   className="quick-add-option"
   type="button"
   onClick={() => openQuickAddCapturePicker('photo')}
@@ -15224,8 +15232,8 @@ return (
     <strong>Analyze Photo</strong>
     <small>Analyze an event or recipe</small>
   </span>
-</button>
-          <button
+</button>}
+          {personalMember?.memberType !== 'child' && <button
             className="quick-add-option quick-add-camera-option"
             type="button"
             onClick={() => openQuickAddCapturePicker('camera')}
@@ -15240,8 +15248,8 @@ return (
               <strong>Take Photo</strong>
               <small>Photograph a flyer or recipe</small>
             </span>
-          </button>
-          <button
+          </button>}
+          {can('settings.manage') && <button
             className="quick-add-option quick-add-settings-option"
             type="button"
             onClick={() => {
@@ -15254,8 +15262,8 @@ return (
               <strong>Settings</strong>
               <small>Calendar and family preferences</small>
             </span>
-          </button>
-          <button
+          </button>}
+          {personalMember?.memberType !== 'child' && <button
             className="quick-add-option quick-add-arney-option"
             type="button"
             onClick={() => {
@@ -15279,7 +15287,7 @@ return (
               <small>Type a question or request</small>
             </span>
             <span className="quick-add-arney-new" aria-hidden="true">NEW</span>
-          </button>
+          </button>}
         </div>
       </div>
     </div>,
@@ -20244,7 +20252,7 @@ const occurrenceEndDate =
             )}
             </div>
 
-            {calendarView === 'month' &&
+            {can('events.create') && calendarView === 'month' &&
               showEventModal &&
               viewingEventId === null &&
               editingEventId === null &&
@@ -20332,7 +20340,7 @@ const occurrenceEndDate =
 
               </aside>      
 
- {calendarView === 'month' &&
+ {can('events.create') && calendarView === 'month' &&
     viewingEventId === null &&
     editingEventId === null &&
     !isAddingEvent && (
@@ -20699,7 +20707,7 @@ openAddForm()
         </p>
       </div>
 
-      {mealsView === 'recipes' && (
+      {editMeals && mealsView === 'recipes' && (
   <button
     type="button"
     className="calendar-floating-add"
@@ -20745,7 +20753,7 @@ openAddForm()
         </button>
       </div>
 
-      {mealsView === 'planner' && (
+      {addGroceries && mealsView === 'planner' && (
         <button
   type="button"
   className="mobile-build-week-grocery-button"
@@ -21105,7 +21113,7 @@ openAddForm()
       desserts, and anything else you want to cook again.
     </p>
 
-    <button
+    {editMeals && <button
       type="button"
       className="meals-add-recipe-button"
       onClick={() => {
@@ -21116,7 +21124,7 @@ openAddForm()
     >
       <span>+</span>
       Add Your First Recipe
-    </button>
+    </button>}
     </div>
 ) : filteredRecipes.length === 0 ? (
   <div className="recipes-no-results">
@@ -21455,7 +21463,7 @@ resetMealPlannerScroll()
             >
               This Week
             </button>
-            <button
+            {addGroceries && <button
   type="button"
   className="meal-planner-compact-this-week"
   onClick={() => {
@@ -21463,7 +21471,7 @@ resetMealPlannerScroll()
   }}
 >
   Build Grocery List
-</button>
+</button>}
           </div>
         </div>
 
@@ -21632,6 +21640,7 @@ resetMealPlannerScroll()
                           {meal ? (
                             <button
                               type="button"
+                              disabled={!editMeals && meal.recipeId === null}
                               className="meal-planner-meal meal-planner-matrix-meal"
                               onClick={() => {
                                 openEditMealPlanForm(
@@ -21663,7 +21672,7 @@ resetMealPlannerScroll()
                                 )}
                               </div>
                             </button>
-                          ) : (
+                          ) : editMeals && (
                             <button
                               type="button"
                               className="meal-planner-matrix-empty"
@@ -22636,8 +22645,8 @@ resetMealPlannerScroll()
               )}
             </div>
 
-<div className="recipe-details-actions">
-  <button
+{(editMeals || addGroceries) && <div className="recipe-details-actions">
+  {editMeals && <button
     type="button"
     className="event-details-delete-button"
     aria-label="Delete recipe"
@@ -22658,9 +22667,9 @@ resetMealPlannerScroll()
         strokeLinejoin="round"
       />
     </svg>
-  </button>
+  </button>}
 
-<button
+{addGroceries && <button
   type="button"
   className="recipe-details-secondary-button"
   onClick={() => {
@@ -22675,9 +22684,9 @@ resetMealPlannerScroll()
   }}
 >
   Add Ingredients to List
-</button>
+</button>}
 
-  <button
+  {editMeals && <button
     type="button"
     className="recipe-details-secondary-button"
     onClick={() => {
@@ -22685,9 +22694,9 @@ resetMealPlannerScroll()
 }}
   >
     Add to Meal Plan
-  </button>
+  </button>}
 
-  <button
+  {editMeals && <button
     type="button"
     className="meals-add-recipe-button"
     onClick={() => {
@@ -22695,8 +22704,8 @@ resetMealPlannerScroll()
     }}
   >
     Edit Recipe
-  </button>
-</div>
+  </button>}
+</div>}
           </div>
         </div>
       </div>,
@@ -23784,7 +23793,7 @@ onDrop={(event) => {
       <div>
         <div className="lists-heading-title-row">
           <h2>Lists</h2>
-          <button
+          {editLists && <button
             className="lists-header-create-button"
             type="button"
             onClick={() => {
@@ -23795,7 +23804,7 @@ onDrop={(event) => {
             }}
           >
             <span aria-hidden="true">+</span> New List
-          </button>
+          </button>}
         </div>
         <p>
           Shared lists for groceries, chores, shopping,
@@ -23830,7 +23839,7 @@ onDrop={(event) => {
   setListMoreOpen(false)
   setOpenListSwipe(null)
   setEditingListName(list.name)
-  if (list.store_enabled) void sortListByStores(list.id, false)
+  if (editLists && list.store_enabled) void sortListByStores(list.id, false)
   setListNameEditing(false)
 }}
           >
@@ -23850,7 +23859,7 @@ onDrop={(event) => {
       )}
     </div>
 
-    <button
+    {editLists && <button
       className="calendar-floating-add"
       type="button"
       aria-label="Create list"
@@ -23864,7 +23873,7 @@ onDrop={(event) => {
       <span className="calendar-floating-add-plus">
         +
       </span>
-    </button>
+    </button>}
 
     {listCreateOpen &&
       createPortal(
@@ -24093,19 +24102,19 @@ onDrop={(event) => {
     </form>
   ) : (
     <div className="list-title-row">
-      <button type="button" className="list-detail-icon-edit"
+      {editLists ? <button type="button" className="list-detail-icon-edit"
         aria-label="Change list icon" title="Change list icon"
         style={{
           '--list-icon-tone': getListIconOption(selectedList.icon)?.tone ?? '#8795a8',
         } as CSSProperties}
         onClick={() => setListIconPickerTarget(selectedList.id)}>
         <ListIcon id={selectedList.icon} width={22} height={22} />
-      </button>
+      </button> : <ListIcon id={selectedList.icon} width={22} height={22} />}
       <h2>
         {selectedList.name}
       </h2>
 
-      <button
+      {editLists && <button
         className="list-title-edit-button"
         type="button"
         aria-label="Rename list"
@@ -24118,7 +24127,7 @@ onDrop={(event) => {
         }}
       >
         &#9998;
-      </button>
+      </button>}
     </div>
   )}
 
@@ -24150,7 +24159,7 @@ onDrop={(event) => {
                     </button>
                   </div>
 
-                  <div className="list-compact-actions">
+                  {editLists && <div className="list-compact-actions">
                     <button className="list-add-primary" type="button" onClick={() => {
                       setNewListItemText('')
                       setNewListItemCategory('General')
@@ -24193,7 +24202,7 @@ onDrop={(event) => {
                           onClick={() => {setListMoreOpen(false);void clearCompletedItems()}}>Clear completed</button>
                       </div>}
                     </div>
-                  </div>
+                  </div>}
 
                   <datalist id="list-category-suggestions">
                     {['General', ...SUGGESTED_LIST_CATEGORIES, 'Other'].map((name) => (
@@ -24256,7 +24265,15 @@ onDrop={(event) => {
                                   {shoppingStores.find(store => store.id === item.store_id)?.name ?? 'Unsorted'}
                                   <span>({storeVisibleItems.filter(entry => entry.store_id === item.store_id).length})</span>
                                 </div>}
-                              <SortableListItem
+                              {!editLists ? (
+                          <div className={`list-item-row ${item.completed ? 'list-item-completed' : ''}`}>
+                            <input type="checkbox" disabled checked={item.completed} aria-label={item.text} />
+                            <span className="list-item-name">{item.text}</span>
+                            {item.category && item.category !== 'General' && (
+                              <span className="list-category-pill list-item-category-tag">{item.category}</span>
+                            )}
+                          </div>
+                        ) : <SortableListItem
                                 key={
                                   item.id
                                 }
@@ -24297,14 +24314,14 @@ onDrop={(event) => {
                                 onSwipeChange={side => setOpenListSwipe(
                                   side === null ? null : { itemId: item.id, side }
                                 )}
-                              />
+                              />}
                             </Fragment>
                           ))}
                         </SortableContext>
                       </DndContext>
                     )}
                   </div>
-                  <div className="list-delete-footer">
+                  {editLists && <div className="list-delete-footer">
   <button
   className="event-details-delete-button"
   type="button"
@@ -24328,7 +24345,7 @@ onDrop={(event) => {
     />
   </svg>
 </button>
-</div>
+</div>}
                 </>
               )
             })()}

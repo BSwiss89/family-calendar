@@ -498,6 +498,18 @@ test('a Child cannot create events, alter lists or obtain delete via Arney; Owne
     serverVerifiedUserId: user, householdId: 'family-a', method, originalUrl: url,
   }).allowed
   assert.equal(check(childId, 'GET', '/api/events'), true)
+  for (const path of ['/api/lists', '/api/shopping-stores', '/api/recipes', '/api/meal-plans', '/api/meal-plan-items']) {
+    assert.equal(classifyPrivatePhase1PilotRoute('GET', path, 'member', {ownerDashboard:true}), 'allowed')
+    assert.equal(check(childId, 'GET', path), true, path)
+    assert.equal(authorizeFamilyMemberApiRequest(db, {
+      serverVerifiedUserId: childId, householdId: 'family-b', method: 'GET', originalUrl: path,
+    }).allowed, false)
+  }
+  for (const [method, path] of [
+    ['POST', '/api/lists'], ['PUT', '/api/list-items/2'], ['DELETE', '/api/lists/1'],
+    ['POST', '/api/recipes'], ['DELETE', '/api/recipes/1'],
+    ['PUT', '/api/meal-plan-items/2026-12-26/dinner'], ['DELETE', '/api/meal-plans/2026-12-26'],
+  ]) assert.equal(check(childId, method, path), false, path)
   assert.equal(check(childId, 'POST', '/api/events'), false)
   assert.equal(check(childId, 'POST', '/api/lists/1/items'), false)
   assert.equal(check(childId, 'POST', '/api/ai/event-action-confirm'), false)

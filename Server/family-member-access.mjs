@@ -31,6 +31,7 @@ const ADULT_DEFAULTS = new Set([
   'events.joinOwn', 'events.leaveOwn',
 ])
 const CHILD_DEFAULTS = new Set([
+  'lists.view', 'recipes.view',
   'calendar.view', 'tasks.view', 'tasks.completeAssigned',
   'invitations.respondOwn', 'notifications.acknowledgeOwn',
   'notifications.receiveOwn',

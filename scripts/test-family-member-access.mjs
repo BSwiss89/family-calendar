@@ -76,7 +76,12 @@ test('unknown member type fails closed; Child sees calendar and only assigned ta
   assert.equal(childActor.role, 'child')
   assert.equal(canFamilyMemberAct(childActor, 'calendar.view'), true)
   assert.equal(canFamilyMemberAct(childActor, 'events.create'), false)
-  assert.equal(canFamilyMemberAct(childActor, 'lists.edit'), false)
+  for (const area of ['lists', 'recipes']) {
+    assert.equal(canFamilyMemberAct(childActor, area + '.view'), true)
+    assert.equal(canFamilyMemberAct(childActor, area + '.edit'), false)
+    grant(db, ownerA, child, area + '.view', false)
+    assert.equal(canFamilyMemberAct(auth(db, child), area + '.view'), false)
+  }
   assert.equal(canFamilyMemberAct(childActor, 'tasks.completeAssigned', { assignedPersonId: 11 }), false)
   // Linking a People row must be verified by the future household backend.
   db.exec('UPDATE family_member_access SET person_id = 11 WHERE user_id = ' + child)

@@ -785,8 +785,15 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
   assert.ok(childPeople.content.some(p=>p.id===person.id&&p.name==='Linked child'))
   assert.equal((await get('/',child.cookie)).response.status,200)
   assert.equal((await get('/api/events',child.cookie)).response.status,200)
-  assert.equal((await get('/api/lists',child.cookie)).response.status,403)
-  assert.equal((await get('/api/recipes',child.cookie)).response.status,403)
+  for (const route of ['/api/lists','/api/recipes','/api/meal-plans','/api/meal-plan-items']) {
+    assert.equal((await get(route,child.cookie)).response.status,200,route)
+  }
+  assert.equal((await post('/api/lists',{name:'Denied child list'},child.cookie)).response.status,403)
+  assert.equal((await post('/api/recipes',{name:'Denied child recipe'},child.cookie)).response.status,403)
+  for (const [action,route] of [['lists.view','/api/lists'],['recipes.view','/api/meal-plans']]) {
+    assert.equal((await change(child,'permission',{action,enabled:false})).response.status,200)
+    assert.equal((await get(route,child.cookie)).response.status,403,route)
+  }
   assert.equal((await get('/api/households/member-access',child.cookie)).response.status,404)
   assert.equal((await get('/api/admin/household-overview',child.cookie)).response.status,404)
   assert.equal((await get('/api/households/member-access',operator)).response.status,404)
