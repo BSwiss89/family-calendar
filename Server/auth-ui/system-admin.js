@@ -94,14 +94,14 @@ function householdEntry(household) {
     appendText(info, 'span', 'Activation on hold: review household storage and Owner records.')
   } else if (check && check.stage === 'approved-awaiting-route') {
     appendText(info, 'span', 'Approved; trusted backend route not configured.')
-  } else if (check && check.stage === 'approved-route-configured') {
-    appendText(info, 'span', 'Approved and route configured. Online health not confirmed here.')
   }
+  const checked = Number.isFinite(household.checkedAt)
+  const online = checked && household.health === 'online'
+  if (checked) appendText(info, 'span', 'Checked ' + formattedTime(household.checkedAt))
   const state = element('span', {
-    className: 'chip ' + (household.state === 'configured-route'
-      ? 'configured' : 'pending'),
+    className: 'chip ' + (online ? 'configured' : 'pending'),
     text: household.state === 'configured-route'
-      ? 'Route configured (not live-checked)'
+      ? (online ? 'Online' : checked ? 'Health check failed' : 'Route configured · unchecked')
       : household.state === 'approved-unrouted'
         ? 'Approved, not routed' : 'Activation pending',
   })
@@ -238,7 +238,7 @@ async function refresh() {
   $('pending-invites-count').textContent = overview.invitations.length
   $('pending-recovery-count').textContent = validateRecovery(pending) ? pending.requests.length : 'Unavailable'
   renderChildren('household-list', overview.households, householdEntry,
-    'No independent households have been registered through your invitations.')
+    'No registered households to display.')
   renderChildren('invitation-list', overview.invitations, inviteEntry,
     'No pending household invitations.')
   if (validateRecovery(pending)) {

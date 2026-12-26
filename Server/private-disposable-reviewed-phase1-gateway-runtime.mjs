@@ -297,6 +297,8 @@ async function launchReviewedGateway({paths,primaryHouseholdId,operatorUserIds,t
       enforceFamilyMemberPermissions: true,
       phase1OwnerPilotOnly: true,
       ownerDashboard,
+      // Only the fixed Windows TEST operator has registry-wide reporting.
+      registryOperatorId: disposable ? null : operatorUserIds[0],
       trustedPhase1GatewayPort,
       activateReviewedHousehold: activateHousehold,
       supervisorAdmissionCheck: () => guard.snapshot().phase === 'running' &&
