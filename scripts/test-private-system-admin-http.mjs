@@ -104,7 +104,7 @@ test('operator overview shows registration metadata, not private family content 
   }).households[0].state, 'approved-unrouted')
 })
 
-async function site(t) {
+async function site(t, options = () => ({})) {
   const { db, operatorId, ownerId } = fixture(t)
   const app = express()
   app.use('/api/auth/login', express.json({ limit: '32kb' }))
@@ -115,6 +115,7 @@ async function site(t) {
     identityDatabase: db, serverDirectory: directory,
     trustedAdministratorUserIds: [operatorId],
     routedHouseholdIds: [familyId],
+    ...options(operatorId),
   })
   // Never proxy an unknown system route to an unauthenticated family backend.
   app.use('/api/admin', (_req, res) =>
@@ -164,7 +165,7 @@ test('dedicated system UI and JS/CSS deny ordinary household Owners and unauthen
   }
   const page = await (await get('/system-admin', operator)).text()
   assert.match(page, /Family Calendar System Administration/)
-  assert.match(page, /independent households/i)
+  assert.match(page, /registered households/i)
   const code = await (await get('/system-admin/app.js', operator)).text()
   assert.match(code, /verify this account holder|Verify this account holder/)
   const css = await (await get('/system-admin/styles.css', operator)).text()
@@ -192,4 +193,52 @@ test('system operator allowlisting is independent of household role; disabling o
   // Existing account middleware must reject the disabled user's old cookie.
   assert.equal((await get('/system-admin', operator)).status, 303)
   assert.equal((await get('/api/admin/household-overview', operator)).status, 401)
+})
+
+test('registry operator sees both households, distinct accounts and fresh isolated checks', async t => {
+  const routes = ['primary-family', familyId]
+  const probes = []
+  const { db, get, login } = await site(t, registryOperatorId => ({
+    registryOperatorId,
+    getRoutedHouseholdIds: () => routes,
+    checkBackend: async id => {
+      probes.push(id)
+      if (id === familyId) throw Error('private transport details')
+      return true
+    },
+  }))
+  registerHousehold(db, { householdId: 'primary-family', displayName: 'Original' })
+  grantHouseholdMembership(db, {
+    serverVerifiedUserId: db.prepare("SELECT id FROM family_users WHERE username='randomowner'").get().id,
+    householdId: 'primary-family', role: 'owner',
+  })
+  registerHousehold(db, { householdId: 'disabled-family', displayName: 'Hidden' })
+  db.exec("UPDATE household_registry SET disabled=1 WHERE storage_id='disabled-family'")
+  db.exec('INSERT INTO private_activated_households(household_id,approved_at) SELECT id,1 FROM household_registry WHERE storage_id LIKE \'family-%\'')
+  const url = '/api/admin/household-overview'
+  const owner = await login('householdowner')
+  await login('householdowner')
+  assert.equal((await get(url, owner)).status, 403)
+  assert.deepEqual(probes, [])
+  const operator = await login('systemoperator')
+  const overview = await (await get(url, operator)).json()
+  assert.equal(overview.households.length, 2)
+  assert.equal(overview.households.filter(h => h.state === 'configured-route').length, 2)
+  const primary = overview.households.find(h => h.householdId === 'primary-family')
+  const invited = overview.households.find(h => h.householdId === familyId)
+  assert.equal(primary.ownerUsername, 'randomowner')
+  assert.equal(primary.memberCount, 1)
+  assert.equal(primary.health, 'online')
+  assert.ok(Number.isFinite(primary.checkedAt))
+  assert.equal(invited.memberCount, 3)
+  assert.equal(invited.health, 'unavailable')
+  assert.equal(overview.invitations.length, 1)
+  assert.doesNotMatch(JSON.stringify(overview), /private transport details|householdchild|householdadult|Hidden/)
+  routes.pop()
+  probes.length = 0
+  const refreshed = await (await get(url, operator)).json()
+  const offline = refreshed.households.find(h => h.householdId === familyId)
+  assert.equal(offline.state, 'approved-unrouted')
+  assert.equal(offline.health, undefined)
+  assert.deepEqual(probes, ['primary-family'])
 })
