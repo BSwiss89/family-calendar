@@ -224,6 +224,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
       setOwnerPassword('')
       await load()
       setNotice('Profile setting saved for @'+member.username+'.')
+      if (member.memberType === 'owner') window.dispatchEvent(new Event('family-calendar:personal-identity-changed'))
     } catch (problem) {
       await load()
       setError(created ? 'Profile created. Check the current link before retrying. Choose the existing profile if it is still unlinked.'

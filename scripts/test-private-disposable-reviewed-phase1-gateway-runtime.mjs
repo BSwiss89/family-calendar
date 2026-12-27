@@ -785,6 +785,23 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
   assert.equal((await change(child,'person',{personId:null,expectedPersonId:null})).response.status,409)
   const access=await get('/api/households/my-member-access',child.cookie)
   assert.equal(access.content.memberType,'child');assert.equal(access.content.linkedPersonId,person.id);assert.ok(access.content.allowedActions.includes('events.edit'))
+  assert.equal(access.content.linkedPersonName,'Linked child')
+  assert.equal(access.content.username,'disposablechild')
+  assert.equal(access.content.displayName,'disposablechild')
+  const ownerIdentity=(await get('/api/households/my-member-access',owner)).content
+  assert.equal(ownerIdentity.memberType,'owner')
+  assert.equal(ownerIdentity.username,'phase1invitedowner')
+  assert.equal(ownerIdentity.householdId,access.content.householdId)
+  assert.equal((await get('/api/auth/status',owner)).content.personalProfileLocked,true)
+  // A personal session cannot switch to Home, another Person or even submit
+  // an old picker preference. Only a verified account link defines identity.
+  for (const cookie of [owner,child.cookie,adult.cookie]) {
+    for (const selection of [{kind:'home'},{kind:'person',personId:person.id}]) {
+      assert.equal((await post('/api/auth/device-profile',selection,cookie)).response.status,403)
+    }
+  }
+  assert.equal((await get('/api/households/my-member-access',owner)).content.memberType,'owner')
+  assert.equal((await get('/api/auth/devices',child.cookie)).content.devices[0].selectedProfile,'Linked child')
   const childPeople=await get('/api/people',child.cookie)
   assert.equal(childPeople.response.status,200)
   assert.ok(childPeople.content.some(p=>p.id===person.id&&p.name==='Linked child'))
@@ -808,6 +825,30 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
   assert.equal((await addItem()).response.status,201)
   assert.equal((await post('/api/lists',{name:'Denied while adding'},child.cookie)).response.status,403)
   assert.equal((await post(delegation,{...grant,enabled:false},adult.cookie)).response.status,200)
+  assert.equal((await addItem()).response.status,403)
+  // Reproduce the real-device report using the Owner's direct permission
+  // controls (rather than the Adult's delegated control).
+  assert.equal((await change(child,'permission',{action:'lists.edit',enabled:false})).response.status,200)
+  assert.equal((await change(child,'permission',{action:'lists.addItems',enabled:true})).response.status,200)
+  const allowed=(await get('/api/households/my-member-access',child.cookie)).content.allowedActions
+  assert.ok(allowed.includes('lists.addItems'));assert.ok(!allowed.includes('lists.edit'))
+  assert.equal((await addItem()).response.status,201)
+  const listId=createdList.content.id
+  const items=()=>get('/api/lists',owner).then(result=>result.content.find(list=>list.id===listId).items)
+  const before=await items()
+  assert.ok(before.length>0)
+  const itemId=before[0].id
+  for (const [method,route,body] of [
+    ['DELETE','/api/list-items/'+itemId,undefined],
+    ['PUT','/api/list-items/'+itemId,{text:'Unauthorized edit'}],
+    ['PUT','/api/lists/'+listId+'/reorder',{itemIds:[itemId]}],
+    ['DELETE','/api/lists/'+listId+'/completed',undefined],
+    ['DELETE','/api/lists/'+listId,undefined],
+  ]) {
+    assert.equal((await request(runtime.base,route,{method,body,cookie:child.cookie})).response.status,403,route)
+  }
+  assert.deepEqual(await items(),before,'denied child writes must preserve every list item')
+  assert.equal((await change(child,'permission',{action:'lists.addItems',enabled:false})).response.status,200)
   assert.equal((await addItem()).response.status,403)
   assert.equal((await post('/api/lists',{name:'Denied child list'},child.cookie)).response.status,403)
   assert.equal((await post('/api/recipes',{name:'Denied child recipe'},child.cookie)).response.status,403)

@@ -36,6 +36,7 @@ import ArneyRecipeCarousel from './ArneyRecipeCarousel'
 import HouseholdMembersSettings from './HouseholdMembersSettings'
 import FamilyDailyNotes from './FamilyDailyNotes'
 import HouseholdProfilePicker from './HouseholdProfilePicker'
+import type { PersonalCalendarIdentity } from './personalCalendarIdentity'
 import CalendarPersonFilterAvatar from './CalendarPersonFilterAvatar'
 import { useCalendarEmojiMarkers, EmojiMarkerDayButton, EmojiMarkerEventForm } from './EmojiCalendarMarkers'
 import {
@@ -1796,9 +1797,9 @@ async function prepareCaptureImage(
   }
 }
 
-export type PersonalMemberAccess = {memberType:'adult'|'child';allowedActions:string[];linkedPersonId:number|null;displayName:string}
-
-function App({personalMember,protectOwnerSettings=false}: {personalMember?:PersonalMemberAccess;protectOwnerSettings?:boolean} = {}) {
+function App({personalAccount,protectOwnerSettings=false}: {personalAccount?:PersonalCalendarIdentity;protectOwnerSettings?:boolean} = {}) {
+  // Owner is a locked personal identity too, but keeps existing Owner UI grants.
+  const personalMember = personalAccount?.memberType === 'owner' ? undefined : personalAccount
   const can = (action:string) => !personalMember || personalMember.allowedActions.includes(action)
   const editLists = can('lists.edit')
   const addListItems = editLists || (can('lists.view') && can('lists.addItems'))
@@ -1905,9 +1906,14 @@ useEffect(()=>{
 const [familyAuthEnabled, setFamilyAuthEnabled] = useState(false)
 const [profileSwitchRequest, setProfileSwitchRequest] = useState(0)
 const [profilePeopleRevision, setProfilePeopleRevision] = useState(0)
-const [activeHouseholdProfile, setActiveHouseholdProfile] = useState<string | null>(personalMember?.displayName ?? null)
-const [activeHouseholdPersonId, setActiveHouseholdPersonId] = useState<number | null>(personalMember?.linkedPersonId ?? null)
-const [activeHouseholdAccountKey, setActiveHouseholdAccountKey] = useState<string | null>(null)
+const [legacyProfile, setActiveHouseholdProfile] = useState<string | null>(null)
+const [legacyPersonId, setActiveHouseholdPersonId] = useState<number | null>(null)
+const [legacyAccountKey, setActiveHouseholdAccountKey] = useState<string | null>(null)
+// A signed-in personal account cannot inherit a remembered Home/other Person.
+// An unlinked account has no acting Person until the Owner explicitly links one.
+const activeHouseholdProfile = personalAccount ? personalAccount.linkedPersonName ?? personalAccount.displayName : legacyProfile
+const activeHouseholdPersonId = personalAccount ? personalAccount.linkedPersonId : legacyPersonId
+const activeHouseholdAccountKey = personalAccount ? personalAccount.accountKey : legacyAccountKey
 const invitationInbox = useInvitationInbox()
 const assignmentInbox = useAssignmentInbox(activeHouseholdPersonId)
 const familyPush = useFamilyPush(activeHouseholdPersonId)
@@ -3552,12 +3558,13 @@ const handleProfileCreated = useCallback((person: Person) => {
 const [calendarPersonFilterIds, setCalendarPersonFilterIds] =
   useState<number[]>([])
 const handleHouseholdProfileChange = useCallback((name: string | null, personId: number | null, accountKey: string | null) => {
+  if (personalAccount) return
   setActiveHouseholdProfile(name)
   setActiveHouseholdPersonId(personId)
   setActiveHouseholdAccountKey(accountKey)
   // A shared Home display always starts with the complete family calendar.
   if (name === 'Home') setCalendarPersonFilterIds([])
-}, [])
+}, [personalAccount])
 const [lists, setLists] = useState<CalendarList[]>([])
 const [shoppingStores, setShoppingStores] = useState<ShoppingStore[]>([])
 const [storeFilter, setStoreFilter] = useState('all')
@@ -15715,7 +15722,7 @@ createPortal(
         <h1>Home</h1>
 
         <p>
-          {activeHouseholdProfile && activeHouseholdProfile !== 'Home'
+          {activeHouseholdProfile && (personalAccount || activeHouseholdProfile !== 'Home')
             ? 'Welcome, ' + activeHouseholdProfile + '. Your family at a glance.'
             : 'Everything your family needs at a glance.'}
         </p>
@@ -16257,6 +16264,10 @@ createPortal(
           ×
         </button>
       </div>
+      {personalAccount && <button className="mobile-settings-option" type="button" onClick={() => window.location.assign('/account')}>
+        Switch account · @{personalAccount.username}
+        <span aria-hidden="true">›</span>
+      </button>}
       {protectOwnerSettings&&!settingsToken ? <form onSubmit={event=>void unlockOwnerSettings(event,settingsPinEnabled===false&&!settingsRecovery)} className="family-member-access-password">
         {settingsPinEnabled===null?<p>Checking Settings protection…</p>:settingsPinEnabled===false&&!settingsRecovery?<button type="submit" className="mobile-settings-option" disabled={settingsBusy}>{settingsBusy?'Opening…':'Open Settings'}</button>:<>
         <p>{settingsRecovery?'Use your Owner password to recover Settings access and change the PIN.':'Enter your four-digit Settings PIN.'}</p>
@@ -16278,7 +16289,7 @@ createPortal(
           {settingsError&&<p role="alert">{settingsError}</p>}
         </div>}
       </section>}
-      {familyAuthEnabled && !personalMember && (
+      {familyAuthEnabled && !personalAccount && (
         <button
           className="mobile-settings-option"
           type="button"
@@ -16292,7 +16303,7 @@ createPortal(
           <span aria-hidden="true">›</span>
         </button>
       )}
-      {familyAuthEnabled && (
+      {familyAuthEnabled && !personalAccount && (
         <button
           className="mobile-settings-option"
           type="button"
@@ -24448,7 +24459,7 @@ onDrop={(event) => {
           assignmentInbox.notifications.length > 0
         }
       />
-      {!personalMember && <HouseholdProfilePicker
+      {!personalAccount && <HouseholdProfilePicker
         switchRequest={profileSwitchRequest}
         peopleRevision={profilePeopleRevision} onProfileCreated={handleProfileCreated}
         onProfileChange={handleHouseholdProfileChange}
