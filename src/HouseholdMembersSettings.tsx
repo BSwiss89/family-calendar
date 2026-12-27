@@ -3,6 +3,7 @@ import {
   parseTrustedShareRecipients, type TrustedShareRecipient,
 } from './eventSharingUiModel'
 import FamilyMemberAccessSettings from './FamilyMemberAccessSettings'
+import ChildListAccess from './ChildListAccess'
 import './HouseholdMembersSettings.css'
 
 type Household = {
@@ -95,7 +96,7 @@ function dateLabel(time: number) {
   })
 }
 
-export default function HouseholdMembersSettings({settingsToken, onPeopleChanged,onBack,onClose}: {settingsToken?:string;onPeopleChanged?:()=>void;onBack?:()=>void;onClose?:()=>void} = {}) {
+export default function HouseholdMembersSettings({settingsToken, onPeopleChanged,onBack,onClose,canManageChildListAddition=false}: {settingsToken?:string;onPeopleChanged?:()=>void;onBack?:()=>void;onClose?:()=>void;canManageChildListAddition?:boolean} = {}) {
   const settingsHeaders=useCallback(() => settingsToken ? {'x-family-settings-visit':settingsToken} : undefined,[settingsToken])
   const [household, setHousehold] = useState<Household | null>(null)
   const [directory, setDirectory] = useState<{userId:number;linkedPersonName:string|null}[]>([])
@@ -384,11 +385,17 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
               </div>
             </>
           ) : (
-            <div className="household-settings-card">
-              <h2>Membership</h2>
-              <p>Your household owner manages invitations and member access.
-                You can use your shared family calendar normally.</p>
-            </div>
+            <>
+              <div className="household-settings-card">
+                <h2>Membership</h2>
+                <p>Your household owner manages invitations and member access.
+                  You can use your shared family calendar normally.</p>
+              </div>
+              {canManageChildListAddition && <div className="household-settings-card">
+                <h2>Child permissions</h2>
+                <ChildListAccess />
+              </div>}
+            </>
           )}
         </>
       )}

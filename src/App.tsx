@@ -1,4 +1,3 @@
-import ChildListAccess from './ChildListAccess'
 import PersonalAccountSignOut from './PersonalAccountSignOut'
 import { normalizePersonPhoto } from './normalizePersonPhoto'
 import { getHomeWeatherScene, type HomeWeatherPeriod } from './homeWeatherScene'
@@ -1802,8 +1801,11 @@ function App({personalAccount,protectOwnerSettings=false}: {personalAccount?:Per
   // Owner is a locked personal identity too, but keeps existing Owner UI grants.
   const personalMember = personalAccount?.memberType === 'owner' ? undefined : personalAccount
   const can = (action:string) => !personalMember || personalMember.allowedActions.includes(action)
-  // Signing out is account access, not permission to administer the household.
-  const accountOnlySettings = Boolean(personalAccount && (personalAccount.memberType === 'child' || !can('settings.manage')))
+  // Children keep basic account Settings; Adults share the full menu layout.
+  // Access to routine settings remains an independent permission.
+  const accountOnlySettings = personalMember?.memberType === 'child'
+  const personalAdult = personalMember?.memberType === 'adult'
+  const canManageRoutineSettings = can('settings.manage') && !accountOnlySettings
   const editLists = can('lists.edit')
   const addListItems = editLists || (can('lists.view') && can('lists.addItems'))
   const canAdd = can('events.create') || addListItems || can('recipes.edit')
@@ -1824,7 +1826,7 @@ const [page, setPageState] =
     'invitations'
   >('home')
 function setPage(next:typeof page){
-  if(personalMember&&((next==='calendar'&&!can('calendar.view'))||(next==='meals'&&!can('recipes.view'))||(next==='lists'&&!can('lists.view'))||(next==='people'&&!can('settings.manage'))||next==='invitations'))return
+  if(personalMember&&((next==='calendar'&&!can('calendar.view'))||(next==='meals'&&!can('recipes.view'))||(next==='lists'&&!can('lists.view'))||(next==='people'&&!canManageRoutineSettings)||(next==='householdMembers'&&accountOnlySettings)||next==='invitations'))return
   if(protectOwnerSettings && next!==page && !mobileSettingsOpen) lockOwnerSettings()
   setPageState(next)
 }
@@ -14319,7 +14321,7 @@ return (
         ? 'active-sidebar-nav'
         : ''
     }`}
-    disabled={!can('settings.manage')}
+    disabled={!canManageRoutineSettings}
     onClick={() => setPage('people')}
   >
     <span className="sidebar-nav-icon">👥</span>
@@ -14375,7 +14377,7 @@ return (
             {item.label}
           </button>
         ))}
-        {accountOnlySettings && <button
+        {personalAccount && <button
           type="button"
           className="mobile-page-menu-option"
           onClick={() => {
@@ -15273,7 +15275,7 @@ return (
               <small>Photograph a flyer or recipe</small>
             </span>
           </button>}
-          {(can('settings.manage') || accountOnlySettings) && <button
+          {(canManageRoutineSettings || personalAccount) && <button
             className="quick-add-option quick-add-settings-option"
             type="button"
             onClick={() => {
@@ -16277,7 +16279,8 @@ createPortal(
         </button>
       </div>
       {accountOnlySettings && personalAccount ? <PersonalAccountSignOut username={personalAccount.username} /> : <>
-      {personalAccount && <button className="mobile-settings-option" type="button" onClick={() => window.location.assign('/account')}>
+      {personalAdult && personalAccount && <PersonalAccountSignOut username={personalAccount.username} />}
+      {personalAccount && !personalAdult && <button className="mobile-settings-option" type="button" onClick={() => window.location.assign('/account')}>
         Switch account · @{personalAccount.username}
         <span aria-hidden="true">›</span>
       </button>}
@@ -16291,6 +16294,7 @@ createPortal(
         {settingsError&&<p role="alert">{settingsError}</p>}
       </form> : <>
       <p>Manage your family calendar preferences.</p>
+      {personalAdult && !canManageRoutineSettings && <p>Your household owner controls access to routine settings.</p>}
       {protectOwnerSettings&&<section className="family-member-access-member">
         <button type="button" className="mobile-settings-option" onClick={()=>{setSettingsPinEdit(!settingsPinEdit);setNewSettingsPin('');setConfirmSettingsPin('');setSettingsError('')}}>Settings PIN · {settingsPinEnabled?'On':'Off'} <span aria-hidden="true">›</span></button>
         {settingsPinEdit&&<div className="family-member-access-password">
@@ -16326,7 +16330,7 @@ createPortal(
           <span aria-hidden="true">›</span>
         </button>
       )}
-      <button
+      {!personalMember && <button
         className="mobile-settings-option"
         type="button"
         onClick={() => {
@@ -16342,7 +16346,7 @@ createPortal(
           </span>
         )}
         <span aria-hidden="true">›</span>
-      </button>
+      </button>}
       <button
         className="mobile-settings-option"
         type="button"
@@ -16354,7 +16358,7 @@ createPortal(
         Household &amp; Members
         <span aria-hidden="true">›</span>
       </button>
-      <button
+      {!personalMember && <button
         className="mobile-settings-option"
         type="button"
         onClick={() => {
@@ -16364,15 +16368,16 @@ createPortal(
       >
         Arney Voice Settings
         <span aria-hidden="true">›</span>
-      </button>
+      </button>}
       <button className="mobile-settings-option" type="button" onClick={() => {
         setMobileSettingsOpen(false)
         setShoppingStoreSettingsOpen(true)
         void loadShoppingStores()
-      }} disabled={!can('lists.view')}>Shopping Stores <span aria-hidden="true">›</span></button>
+      }} disabled={!canManageRoutineSettings || !can('lists.view')}>Shopping Stores <span aria-hidden="true">›</span></button>
       <button
         className="mobile-settings-option"
         type="button"
+        disabled={!canManageRoutineSettings}
         onClick={() => {
           setMobileSettingsOpen(false)
           setPage('people')
@@ -16384,6 +16389,7 @@ createPortal(
       <button
         className="mobile-settings-option"
         type="button"
+        disabled={!canManageRoutineSettings}
         onClick={() => {
           setMobileSettingsOpen(false)
           setIsEditingHome(true)
@@ -16400,7 +16406,7 @@ createPortal(
   document.body
 )}
 
-      {page === 'householdMembers' && <HouseholdMembersSettings settingsToken={settingsToken||undefined} onPeopleChanged={()=>{void loadPeople()}} onBack={protectOwnerSettings?()=>{setPageState('home');setMobileSettingsOpen(true)}:undefined} onClose={protectOwnerSettings?()=>{lockOwnerSettings();setPageState('home');setMobileSettingsOpen(false)}:undefined} />}
+      {page === 'householdMembers' && !accountOnlySettings && <HouseholdMembersSettings settingsToken={settingsToken||undefined} onPeopleChanged={()=>{void loadPeople()}} canManageChildListAddition={personalAdult && can('lists.view')} onBack={protectOwnerSettings||personalAdult?()=>{setPageState('home');setMobileSettingsOpen(true)}:undefined} onClose={protectOwnerSettings||personalAdult?()=>{if(protectOwnerSettings)lockOwnerSettings();setPageState('home');setMobileSettingsOpen(false)}:undefined} />}
       {page === 'invitations' && (
         <div className="mobile-invitation-back">
           <button type="button" onClick={() => setPage('home')}>
@@ -23841,7 +23847,6 @@ onDrop={(event) => {
           Shared lists for groceries, chores, shopping,
           packing, and more.
         </p>
-        {personalMember?.memberType === 'adult' && <ChildListAccess />}
       </div>
     </div>
 
