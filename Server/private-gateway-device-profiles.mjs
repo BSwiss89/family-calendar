@@ -20,9 +20,9 @@ const validUser = value => Number.isSafeInteger(value) && value > 0
  */
 export function createPrivateGatewayDevicePersonResolver({
   identityDatabase, serverDirectory, storageRoot, routedHouseholdIds,
-  getRoutedHouseholdIds,
+  getRoutedHouseholdIds, linkedAccountOnly = false,
 }) {
-  if (!identityDatabase?.prepare ||
+  if (typeof linkedAccountOnly !== 'boolean' || !identityDatabase?.prepare ||
       typeof serverDirectory !== 'string' || !serverDirectory ||
       typeof storageRoot !== 'string' || !storageRoot ||
       (getRoutedHouseholdIds !== undefined && typeof getRoutedHouseholdIds !== 'function') ||
@@ -34,7 +34,7 @@ export function createPrivateGatewayDevicePersonResolver({
     throw new Error('Trusted central identity and approved private household routes required.')
   }
   return ({ serverVerifiedUserId, personId }) => {
-    if (!validUser(serverVerifiedUserId) || !validUser(personId)) return null
+    if (!validUser(serverVerifiedUserId) || (!linkedAccountOnly && !validUser(personId))) return null
     // An operator may enroll the first verified tenant without restarting.
     // Re-read only server-owned routes; never trust a selected avatar or URL.
     let configuredRoutes
@@ -56,10 +56,13 @@ export function createPrivateGatewayDevicePersonResolver({
     const actor = getFamilyMemberAuthorization(identityDatabase, {
       householdId, serverVerifiedUserId,
     })
-    if (!canFamilyMemberAct(actor, 'calendar.view')) return null
-    // For enrolled personal members, the owner's verified People link is
-    // the only personal display identity. Owners retain the existing picker.
-    if(actor.role!=='owner'&&actor.personId!==personId)return null
+    if (!actor || (!linkedAccountOnly && !canFamilyMemberAct(actor, 'calendar.view'))) return null
+    // Reviewed personal-account mode uses only the server-verified link for
+    // every role, including Owner; stored device choices are never consulted.
+    if (linkedAccountOnly) {
+      if (!validUser(actor.personId) || (personId !== undefined && actor.personId !== personId)) return null
+      personId = actor.personId
+    } else if (actor.role !== 'owner' && actor.personId !== personId) return null
     const storage = resolveHouseholdStorage({
       serverDirectory, storageRoot, householdId,
     })

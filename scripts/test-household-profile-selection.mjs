@@ -5,6 +5,8 @@ import {
   serializeProfileSelection, resolveProfileSelection, validateNewProfileInput,
 } from '../src/householdProfileSelection.mjs'
 
+import { parsePersonalCalendarIdentity } from '../src/personalCalendarIdentity.ts'
+
 const sevenPeople = Array.from({ length: 7 }, (_, index) => ({ id: index + 1 }))
 
 test('Home is a reserved selection, not a person or person assignment', () => {
@@ -66,4 +68,32 @@ test('New profile form refuses missing names, invalid colors, and unsafe photos'
   assert.match(validateNewProfileInput('Person', '#ffffff', { size: 21 * 1024 * 1024, type: 'image/png' }), /20 MB/i)
   assert.match(validateNewProfileInput('Person', '#ffffff', { size: 10, type: 'image/heic' }), /JPG/i)
   assert.match(validateNewProfileInput('Person', '#ffffff', { size: 0, type: 'image/png' }), /20 MB/i)
+})
+
+test('personal profile identity comes from a current signed-in account for every role, not a previous device preference', () => {
+  const base = { username: 'account-one', displayName: 'Account name', householdId: 'family-a',
+    linkedPersonId: 2, linkedPersonName: 'Linked Person', allowedActions: ['lists.view','lists.addItems'] }
+  for (const memberType of ['owner','adult','child']) {
+    const result = parsePersonalCalendarIdentity({...base, memberType, selectedProfile: 'Home', personId: 99})
+    assert.equal(result.memberType, memberType)
+    assert.equal(result.linkedPersonId, 2)
+    assert.equal(result.linkedPersonName, 'Linked Person')
+    assert.equal(result.accountKey, profileStorageKey('account-one','family-a'))
+    assert.equal(result.allowedActions.includes('lists.edit'), false)
+  }
+  assert.notEqual(parsePersonalCalendarIdentity({...base, memberType:'owner', username:'another-user'}).accountKey,
+    parsePersonalCalendarIdentity({...base, memberType:'owner'}).accountKey)
+  assert.notEqual(parsePersonalCalendarIdentity({...base, memberType:'owner', householdId:'family-b'}).accountKey,
+    parsePersonalCalendarIdentity({...base, memberType:'owner'}).accountKey)
+})
+
+test('unlinked owners remain identified but have no acting Person; malformed bindings fail closed', () => {
+  const base = { memberType:'owner', username:'account-one', displayName:'Account name', householdId:'family-a',
+    allowedActions:['lists.view'], linkedPersonId:null, linkedPersonName:null }
+  assert.equal(parsePersonalCalendarIdentity(base).linkedPersonId, null)
+  for (const other of [
+    { memberType:'operator' }, { linkedPersonId:0 }, { linkedPersonId:1 },
+    { linkedPersonName:'Wrong Person' }, { householdId:'' }, { username:'invalid username' },
+    { allowedActions:['lists.view', 12] }, { displayName:'' },
+  ]) assert.equal(parsePersonalCalendarIdentity({...base, ...other}), null)
 })

@@ -54,13 +54,13 @@ function fixture(t) {
   return { root, identity, resolver, userIds }
 }
 
-async function site(t, identity, resolver) {
+async function site(t, identity, resolver, lockedResolver = null) {
   const app = express()
   app.use('/api/auth/login', express.json({ limit: '32kb' }))
   app.use('/api/auth/device-profile', express.json({ limit: '8kb', strict: true }))
   installFamilyAuth(app, identity, serverDirectory, 'required', {
     cookieName: '__Host-fc_gateway_session',
-    resolveDevicePersonName: resolver,
+    resolveDevicePersonName: resolver, resolveLockedPersonalProfileName: lockedResolver,
   })
   const server = createServer(app)
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -199,4 +199,37 @@ test('newly enrolled backend routes immediately allow correct Person display, ne
     getRoutedHouseholdIds: () => { throw new Error('no routes') },
   })
   assert.equal(throwing(a), null, 'failed trusted route lookup must fail closed')
+})
+
+test('reviewed personal accounts cannot switch devices to Home or another Person, including Owners', async t => {
+  const f = fixture(t)
+  const locked = createPrivateGatewayDevicePersonResolver({
+    identityDatabase: f.identity, serverDirectory, storageRoot: f.root,
+    routedHouseholdIds: ['family-a', 'family-b'], linkedAccountOnly: true,
+  })
+  const s = await site(t, f.identity, f.resolver, locked)
+  const alice = await login(s, 'alice-account')
+  const bob = await login(s, 'bob-account')
+  const a = {serverVerifiedUserId:f.userIds['alice-account']}
+  const b = {serverVerifiedUserId:f.userIds['bob-account']}
+  assert.equal(locked(a), null, 'an unlinked Owner may not choose an arbitrary Person')
+  // A pre-upgrade device with old Home/Person preferences must display its
+  // current authenticated link, never those stored legacy choices.
+  f.identity.prepare("UPDATE family_sessions SET selected_profile_kind='home' WHERE user_id=?").run(a.serverVerifiedUserId)
+  assert.equal((await request(s, alice, '/api/auth/devices')).data.devices[0].selectedProfile,null)
+  f.identity.prepare(`INSERT INTO family_member_access(user_id,household_id,member_type,person_id)
+    SELECT ?, id, 'adult', 1 FROM household_registry WHERE storage_id='family-a'`).run(a.serverVerifiedUserId)
+  assert.equal(locked(a), 'Alice in A')
+  assert.equal(locked({...a,personId:2}), null)
+  assert.equal(locked(b), null)
+  assert.equal((await request(s, alice, '/api/auth/status')).data.personalProfileLocked,true)
+  assert.equal((await request(s, alice, '/api/auth/devices')).data.devices[0].selectedProfile,'Alice in A')
+  for (const selection of [{kind:'home'},{kind:'person',personId:2},{kind:'person',personId:1}]) {
+    assert.equal((await request(s, alice, '/api/auth/device-profile','POST',selection)).status,403)
+  }
+  assert.equal((await request(s, bob, '/api/auth/devices')).data.devices[0].selectedProfile,null)
+  assert.equal((await request(s, alice, '/api/auth/devices')).data.devices[0].selectedProfile,'Alice in A')
+  assert.throws(() => installFamilyAuth(express(),f.identity,serverDirectory,'required',{
+    resolveLockedPersonalProfileName:locked,
+  }), /restricted to the private gateway/)
 })

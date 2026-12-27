@@ -691,6 +691,10 @@ export async function startPrivateHouseholdGateway({
     identityDatabase, serverDirectory, storageRoot,
     getRoutedHouseholdIds: () => [...portByHousehold.keys()],
   })
+  const resolveLockedPersonalProfileName = ownerDashboard ? createPrivateGatewayDevicePersonResolver({
+    identityDatabase, serverDirectory, storageRoot,
+    getRoutedHouseholdIds: () => [...portByHousehold.keys()], linkedAccountOnly: true,
+  }) : null
   // An existing invited Owner must not be redirected to the calendar
   // before the operator has activated that exact household. Operator login
   // goes directly to its separate metadata-only system dashboard.
@@ -701,7 +705,7 @@ export async function startPrivateHouseholdGateway({
   })
   installFamilyAuth(app, identityDatabase, serverDirectory, 'required', {
     cookieName: '__Host-fc_gateway_session', resolveDevicePersonName,
-    resolveSignedInLanding,
+    resolveLockedPersonalProfileName, resolveSignedInLanding,
     denyPrivateGatewayKioskDeviceManagement: session => Boolean(
       identityDatabase.prepare([
         'SELECT 1 FROM private_home_kiosk_sessions',
@@ -1105,7 +1109,13 @@ export async function startPrivateHouseholdGateway({
       })
       response.json({
         memberType: actor.role, linkedPersonId: actor.personId,
+        linkedPersonName: actor.personId === null ? null :
+          calendarDb.prepare('SELECT name FROM people WHERE id=?').get(actor.personId)?.name ?? null,
         allowedActions: actor.permissions,
+        // Return account and People binding atomically from the same verified
+        // session; a separate auth-status fetch could observe another login.
+        username: request.familyAccount.username, displayName: request.familyAccount.display_name,
+        householdId: home.householdId,
       })
     } catch (error) {
       console.error('Private member access lookup unavailable:', error?.message)

@@ -241,7 +241,7 @@ function safeDeviceLabel(value) {
 
 export function installFamilyAuth(app, database, directory, mode = process.env.FAMILY_CALENDAR_AUTH_MODE ?? 'disabled',
   { cookieName = COOKIE_NAME, resolveDevicePersonName = null,
-    resolveSignedInLanding = null,
+    resolveLockedPersonalProfileName = null, resolveSignedInLanding = null,
     denyPrivateGatewayKioskDeviceManagement = null } = {}) {
   // Deliberately restrict the override to the private authenticated gateway.
   // Other sites always use their own port-specific secure cookie name.
@@ -254,6 +254,10 @@ export function installFamilyAuth(app, database, directory, mode = process.env.F
       (cookieName !== '__Host-fc_gateway_session' ||
        typeof resolveDevicePersonName !== 'function')) {
     throw new Error('Device Person resolver is restricted to the private gateway.')
+  }
+  if (resolveLockedPersonalProfileName !== null &&
+      (cookieName !== '__Host-fc_gateway_session' || typeof resolveLockedPersonalProfileName !== 'function')) {
+    throw new Error('Locked personal profile resolver is restricted to the private gateway.')
   }
   if (resolveSignedInLanding !== null &&
       (cookieName !== '__Host-fc_gateway_session' ||
@@ -314,6 +318,7 @@ export function installFamilyAuth(app, database, directory, mode = process.env.F
     response.json({
       enabled: true,
       authenticated: Boolean(session),
+      ...(resolveLockedPersonalProfileName !== null ? { personalProfileLocked: true } : {}),
       ...(session ? {
         displayName: session.display_name, username: session.username,
         accountKind: session.account_kind,
@@ -419,6 +424,11 @@ export function installFamilyAuth(app, database, directory, mode = process.env.F
   // Only the authenticated current session may record its selected device
   // profile. It cannot edit another session, account, or security permissions.
   app.post('/api/auth/device-profile', (request, response) => {
+    if (resolveLockedPersonalProfileName !== null) {
+      return response.set('Cache-Control', 'no-store').status(403).json({
+        error: 'Personal profiles are linked to the signed-in account. Sign out to switch accounts.',
+      })
+    }
     const selection = request.body
     const kind = selection?.kind
     if (kind !== 'home' && kind !== 'person') {
@@ -468,6 +478,8 @@ export function installFamilyAuth(app, database, directory, mode = process.env.F
     const personName = resolveDevicePersonName === null &&
       sessions.some(session => session.selected_profile_kind === 'person')
       ? database.prepare('SELECT name FROM people WHERE id = ?') : null
+    const lockedName = resolveLockedPersonalProfileName === null ? null :
+      resolveLockedPersonalProfileName({ serverVerifiedUserId: request.familyAccount.user_id })
     response.json({
       devices: sessions.map((session) => ({
         id: session.id,
@@ -475,7 +487,7 @@ export function installFamilyAuth(app, database, directory, mode = process.env.F
         createdAt: session.created_at,
         lastSeenAt: session.last_seen_at,
         current: session.id === request.familyAccount.id,
-        selectedProfile: session.selected_profile_kind === 'home'
+        selectedProfile: resolveLockedPersonalProfileName !== null ? lockedName : session.selected_profile_kind === 'home'
           ? 'Home'
           : session.selected_profile_kind === 'person'
             ? resolveDevicePersonName === null
