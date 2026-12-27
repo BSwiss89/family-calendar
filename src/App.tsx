@@ -1,4 +1,5 @@
 import ChildListAccess from './ChildListAccess'
+import PersonalAccountSignOut from './PersonalAccountSignOut'
 import { normalizePersonPhoto } from './normalizePersonPhoto'
 import { getHomeWeatherScene, type HomeWeatherPeriod } from './homeWeatherScene'
 import {
@@ -1801,6 +1802,8 @@ function App({personalAccount,protectOwnerSettings=false}: {personalAccount?:Per
   // Owner is a locked personal identity too, but keeps existing Owner UI grants.
   const personalMember = personalAccount?.memberType === 'owner' ? undefined : personalAccount
   const can = (action:string) => !personalMember || personalMember.allowedActions.includes(action)
+  // Signing out is account access, not permission to administer the household.
+  const accountOnlySettings = Boolean(personalAccount && (personalAccount.memberType === 'child' || !can('settings.manage')))
   const editLists = can('lists.edit')
   const addListItems = editLists || (can('lists.view') && can('lists.addItems'))
   const canAdd = can('events.create') || addListItems || can('recipes.edit')
@@ -14372,6 +14375,15 @@ return (
             {item.label}
           </button>
         ))}
+        {accountOnlySettings && <button
+          type="button"
+          className="mobile-page-menu-option"
+          onClick={() => {
+            setMobileNavMenuOpen(false)
+            setQuickAddOpen(false)
+            setMobileSettingsOpen(true)
+          }}
+        >Settings</button>}
       </div>
     </>
   )}
@@ -15261,7 +15273,7 @@ return (
               <small>Photograph a flyer or recipe</small>
             </span>
           </button>}
-          {can('settings.manage') && <button
+          {(can('settings.manage') || accountOnlySettings) && <button
             className="quick-add-option quick-add-settings-option"
             type="button"
             onClick={() => {
@@ -15272,7 +15284,7 @@ return (
             <span className="quick-add-option-icon" aria-hidden="true">⚙</span>
             <span className="quick-add-option-text">
               <strong>Settings</strong>
-              <small>Calendar and family preferences</small>
+              <small>{accountOnlySettings ? 'Account and sign out' : 'Calendar and family preferences'}</small>
             </span>
           </button>}
           {personalMember?.memberType !== 'child' && <button
@@ -16264,6 +16276,7 @@ createPortal(
           ×
         </button>
       </div>
+      {accountOnlySettings && personalAccount ? <PersonalAccountSignOut username={personalAccount.username} /> : <>
       {personalAccount && <button className="mobile-settings-option" type="button" onClick={() => window.location.assign('/account')}>
         Switch account · @{personalAccount.username}
         <span aria-hidden="true">›</span>
@@ -16380,6 +16393,7 @@ createPortal(
         Customize Home
         <span aria-hidden="true">›</span>
       </button>
+      </>}
       </>}
     </section>
   </div>,
