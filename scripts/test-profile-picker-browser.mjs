@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
-const { chromium } = await import(process.env.FAMILY_CALENDAR_PLAYWRIGHT_MODULE || 'playwright')
+const { chromium, webkit } = await import(process.env.FAMILY_CALENDAR_PLAYWRIGHT_MODULE || 'playwright')
 const key = 'family-calendar.profile.v1.legacy.familyadmin'
 const html = `<!doctype html><html><head></head><body><div id="root"></div>
 <script type="module">
@@ -45,6 +45,27 @@ createRoot(document.getElementById('root')).render(React.createElement(React.Str
   React.createElement(Fixture)));
 </script></body></html>`
 
+const personalSettingsHtml = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div>
+<script type="module">
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import App from '/src/App.tsx';
+import { acknowledgeRelease, releaseAcknowledgementKey } from '/src/releaseNoticeModel.mjs';
+import '/src/index.css';
+const params = new URLSearchParams(location.search);
+const role = params.get('role') || 'child';
+const allowedActions = ['calendar.view','recipes.view','lists.view'];
+if (params.get('add') === '1') allowedActions.push('lists.addItems');
+if (params.get('manage') === '1') allowedActions.push('settings.manage');
+const account = {memberType:role, allowedActions, username:'fixturemember', displayName:'Fixture Member',
+  linkedPersonName:'Fixture Member', linkedPersonId:1, accountKey:'family-calendar.profile.v1.fixture.member'};
+// The unrelated What's New notice is already acknowledged on this fixture device.
+acknowledgeRelease(localStorage, releaseAcknowledgementKey(account.accountKey, account.linkedPersonId));
+createRoot(document.getElementById('root')).render(React.createElement(App, {
+  personalAccount:account, protectOwnerSettings:role==='owner',
+}));
+</script></body></html>`
+
 test('profile lifecycle in the real React picker', {timeout: 90000}, async t => {
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
@@ -57,6 +78,12 @@ test('profile lifecycle in the real React picker', {timeout: 90000}, async t => 
           try {
             res.setHeader('Content-Type', 'text/html')
             res.end(await vite.transformIndexHtml('/__profile_fixture', html))
+          } catch (error) { next(error) }
+        })
+        vite.middlewares.use('/__personal_settings_fixture', async (_req, res, next) => {
+          try {
+            res.setHeader('Content-Type', 'text/html')
+            res.end(await vite.transformIndexHtml('/__personal_settings_fixture', personalSettingsHtml))
           } catch (error) { next(error) }
         })
       },
@@ -207,6 +234,76 @@ test('profile lifecycle in the real React picker', {timeout: 90000}, async t => 
       assert.equal(layout.letterEndsBeforePhoto, true)
       assert.equal(layout.plain, 'center')
       assert.equal(layout.broken, 'center')
+    })
+
+    await t.test('restricted personal accounts can always open basic Settings and sign out', async () => {
+      const mobileBrowser = await webkit.launch({headless:true})
+      try {
+        for (const scenario of [
+          {label:'mobile read-only Child', driver:mobileBrowser, mobile:true, role:'child', add:false, manage:false},
+          {label:'mobile add-only Child', driver:mobileBrowser, mobile:true, role:'child', add:true, manage:false},
+          {label:'desktop Child', driver:browser, mobile:false, role:'child', add:false, manage:true},
+          {label:'desktop restricted Adult', driver:browser, mobile:false, role:'adult', add:false, manage:false},
+        ]) {
+          const context = await scenario.driver.newContext(scenario.mobile
+            ? {viewport:{width:390,height:844},isMobile:true,hasTouch:true}
+            : {viewport:{width:1280,height:900}})
+          try {
+            const page = await context.newPage()
+            page.setDefaultTimeout(15000)
+            const requests = []
+            let logoutAttempts = 0
+            await page.route('**/*', route => new URL(route.request().url()).origin === origin
+              ? route.continue() : route.abort())
+            await page.route(origin + '/api/**', route => {
+              const url = new URL(route.request().url())
+              const method = route.request().method()
+              const send = (json, status=200) => route.fulfill({status,json})
+              if (url.pathname === '/api/auth/logout') {
+                requests.push(method)
+                logoutAttempts++
+                if (scenario.label === 'mobile read-only Child' && logoutAttempts === 1)
+                  return send({error:'Temporary failure'},503)
+                if (scenario.label === 'mobile add-only Child') return send({error:'Already signed out'},401)
+                return send({ok:true})
+              }
+              if (url.pathname === '/api/auth/status')
+                return send({enabled:true,authenticated:true,username:'fixturemember',personalProfileLocked:true})
+              if (url.pathname === '/api/people') return send([{id:1,name:'Fixture Member',color:'#123456',image:null}])
+              if (['/api/events','/api/lists','/api/shopping-stores','/api/recipes','/api/meal-plans','/api/meal-plan-items'].includes(url.pathname)) return send([])
+              return send({error:'Not available in fixture'},404)
+            })
+            await page.route(origin + '/login', route => route.fulfill({contentType:'text/html',body:'<h1>Sign in</h1>'}))
+            await page.goto(origin + '/__personal_settings_fixture?role=' + scenario.role + '&add=' + Number(scenario.add) + '&manage=' + Number(scenario.manage))
+            await page.getByRole('heading',{name:'Home',exact:true}).waitFor()
+            if (scenario.mobile) {
+              if (scenario.add) {
+                await page.getByRole('button',{name:/Tap for Quick Add/}).tap()
+                await page.getByRole('dialog',{name:'Quick Add actions'}).getByRole('button',{name:/Settings/}).tap()
+              } else {
+                assert.equal(await page.getByRole('button',{name:/Tap for Quick Add/}).count(),0,scenario.label)
+                await page.getByRole('button',{name:/Open page menu/}).tap()
+                await page.getByRole('dialog',{name:'Choose a page'}).getByRole('button',{name:'Settings',exact:true}).tap()
+              }
+            } else {
+              await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Settings',exact:true}).click()
+            }
+            const settings = page.getByRole('dialog',{name:'Settings',exact:true})
+            await settings.getByText('Signed in as @fixturemember',{exact:true}).waitFor()
+            assert.equal(await settings.getByRole('button').count(),2,scenario.label + ': only Close and Sign out')
+            assert.equal(await settings.getByRole('button',{name:/Switch|Manage People|Customize|Household|Invitations|Arney|Shopping Stores|PIN/i}).count(),0,scenario.label)
+            await settings.getByRole('button',{name:'Sign out',exact:true}).click()
+            if (scenario.label === 'mobile read-only Child') {
+              await settings.getByRole('alert').filter({hasText:'Could not sign out'}).waitFor()
+              assert.equal(new URL(page.url()).pathname,'/__personal_settings_fixture')
+              await settings.getByRole('button',{name:'Sign out',exact:true}).click()
+            }
+            await page.waitForURL(origin + '/login')
+            assert.deepEqual(requests,scenario.label === 'mobile read-only Child' ? ['POST','POST'] : ['POST'])
+            t.diagnostic(scenario.label + ': Settings and sign-out PASS')
+          } finally { await context.close() }
+        }
+      } finally { await mobileBrowser.close() }
     })
   } finally {
     await browser?.close()
