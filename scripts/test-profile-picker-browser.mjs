@@ -50,6 +50,7 @@ const personalSettingsHtml = `<!doctype html><html><head><meta name="viewport" c
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import App from '/src/App.tsx';
+import { acknowledgeRelease, releaseAcknowledgementKey } from '/src/releaseNoticeModel.mjs';
 import '/src/index.css';
 const params = new URLSearchParams(location.search);
 const role = params.get('role') || 'child';
@@ -58,6 +59,8 @@ if (params.get('add') === '1') allowedActions.push('lists.addItems');
 if (params.get('manage') === '1') allowedActions.push('settings.manage');
 const account = {memberType:role, allowedActions, username:'fixturemember', displayName:'Fixture Member',
   linkedPersonName:'Fixture Member', linkedPersonId:1, accountKey:'family-calendar.profile.v1.fixture.member'};
+// The unrelated What's New notice is already acknowledged on this fixture device.
+acknowledgeRelease(localStorage, releaseAcknowledgementKey(account.accountKey, account.linkedPersonId));
 createRoot(document.getElementById('root')).render(React.createElement(App, {
   personalAccount:account, protectOwnerSettings:role==='owner',
 }));
