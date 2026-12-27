@@ -14331,7 +14331,7 @@ return (
     className="sidebar-nav-button"
     onClick={() => setMobileSettingsOpen(true)}
   >
-    <span className="sidebar-nav-icon">⚙</span>
+    <span className="sidebar-nav-icon" aria-hidden="true">⚙</span>
     <span>Settings</span>
   </button>
 </nav>

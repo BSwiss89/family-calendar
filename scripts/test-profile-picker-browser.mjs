@@ -300,6 +300,7 @@ test('profile lifecycle in the real React picker', {timeout: 90000}, async t => 
             }
             await page.waitForURL(origin + '/login')
             assert.deepEqual(requests,scenario.label === 'mobile read-only Child' ? ['POST','POST'] : ['POST'])
+            t.diagnostic(scenario.label + ': Settings and sign-out PASS')
           } finally { await context.close() }
         }
       } finally { await mobileBrowser.close() }
