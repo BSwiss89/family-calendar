@@ -57,7 +57,7 @@ export function createHouseholdInvitationTables(identityDatabase) {
 
 function ownerOrThrow(identityDatabase, householdId, userId, adultCoAdmin=false) {
   const owner = getHouseholdAdministrator(identityDatabase, requireHousehold(householdId),
-    requireId(userId, 'verified administrator'), {adultCoAdmin})
+    requireId(userId, 'verified owner'), {adultCoAdmin})
   if (!owner) throw new Error('Active household owner permission required.')
   return owner
 }
