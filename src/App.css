@@ -21741,3 +21741,9 @@ body:has(.list-icon-picker-overlay) .lists-overview > .calendar-floating-add {
 .lists-header-create-button span { font-size: 21px; font-weight: 500; line-height: 1; }
 .lists-header-create-button:focus-visible { outline: 3px solid #6495ff; outline-offset: 3px; }
 @media (max-width: 380px) { .lists-header-create-button { padding: 9px 10px; font-size: 13px; } }
+
+/* Restricted Adult Settings retain the common menu without implying access. */
+.mobile-settings-option:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
