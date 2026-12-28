@@ -1,3 +1,4 @@
+import { getHouseholdAdministrator } from './household-memberships.mjs'
 // SOURCE-ONLY PHASE 1 pilot gate for the PRIVATE LOOPBACK gateway.
 // This is a deliberately smaller surface than the full multi-household UI.
 // Phase 1 tests invited household Owners and isolated events/lists/People.
@@ -55,7 +56,14 @@ function canonicalRoute(method, originalUrl) {
  */
 export function classifyPrivatePhase1PilotRoute(method, originalUrl, role, {ownerDashboard=false}={}) {
   const pathname = canonicalRoute(method, originalUrl)
-  if (!pathname || !['owner', 'operator', 'member'].includes(role)) return 'denied'
+  if (!pathname || !['owner', 'operator', 'member', 'adult'].includes(role)) return 'denied'
+  if(role==='adult'){
+    if(!ownerDashboard)return 'denied'
+    if(pathname==='/api/households/my-onboarding'||pathname==='/my-household'||pathname==='/phase1'||pathname.startsWith('/system-admin')||pathname.startsWith('/api/admin/')||pathname.startsWith('/auth/'))return 'denied'
+    if(pathname==='/api/households/child-list-addition'&&['GET','POST'].includes(method))return 'allowed'
+    // Full reviewed household dashboard, with downstream current-role, session and visit checks.
+    return classifyPrivatePhase1PilotRoute(method,originalUrl,'owner',{ownerDashboard})
+  }
   if(role==='member'){
     if(!ownerDashboard)return 'denied'
     if((method==='GET'||method==='HEAD')&&['/api/households','/api/households/my-member-access'].includes(pathname))return 'allowed'
@@ -160,7 +168,7 @@ export function installPrivatePhase1OwnerPilotGate(app, {
       if (memberships.length === 1 && memberships[0].role === 'owner') {
         role = 'owner'
       } else if(ownerDashboard&&memberships.length===1&&memberships[0].role==='member'){
-        role='member'
+        role=getHouseholdAdministrator(identityDatabase,memberships[0].storage_id,userId,{adultCoAdmin:true})?'adult':'member'
       }
     }
     const decision = classifyPrivatePhase1PilotRoute(

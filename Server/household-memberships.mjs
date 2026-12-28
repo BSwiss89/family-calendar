@@ -267,3 +267,21 @@ export function getSelectedHouseholdForVerifiedSession(identityDatabase, {
     role: row.role,
   } : null
 }
+
+// Server-side policy only. The reviewed dashboard may authorize active, enrolled
+// Adult members as household co-administrators. A browser never supplies this flag.
+// The real membership remains owner/member; the sole Owner invariant is unchanged.
+export function householdAdministratorCondition(adultCoAdmin = false) {
+  return adultCoAdmin === true
+    ? "(m.role = 'owner' OR (m.role = 'member' AND EXISTS (SELECT 1 FROM family_member_access a WHERE a.user_id=m.user_id AND a.household_id=m.household_id AND a.member_type='adult')))"
+    : "m.role = 'owner'"
+}
+
+export function getHouseholdAdministrator(db, householdId, userId, {adultCoAdmin=false} = {}) {
+  if (typeof householdId !== 'string' || !householdIdPattern.test(householdId) || !Number.isSafeInteger(userId) || userId < 1) return null
+  return db.prepare(`SELECT h.id AS householdKey, h.display_name AS displayName, m.role AS membershipRole
+    FROM household_registry h JOIN household_memberships m ON m.household_id=h.id
+    JOIN family_users u ON u.id=m.user_id
+    WHERE h.storage_id=? AND m.user_id=? AND h.disabled=0 AND m.disabled=0
+      AND u.disabled=0 AND u.account_kind='person' AND ${householdAdministratorCondition(adultCoAdmin)}`).get(householdId,userId) ?? null
+}

@@ -3,7 +3,7 @@
 // Trusted gateway callers must supply server-verified account IDs; never copy
 // an untrusted user/household selector directly from a browser request.
 import { createHash, randomBytes } from 'node:crypto'
-import { createHouseholdMembershipTables } from './household-memberships.mjs'
+import { createHouseholdMembershipTables, getHouseholdAdministrator, householdAdministratorCondition } from './household-memberships.mjs'
 import { hashFamilyPassword } from './family-auth.mjs'
 
 const VALID_HOUSEHOLD = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/
@@ -55,21 +55,9 @@ export function createHouseholdInvitationTables(identityDatabase) {
   `)
 }
 
-function activeOwner(identityDatabase, householdId, userId) {
-  return identityDatabase.prepare(`
-    SELECT h.id AS householdKey, h.display_name AS displayName
-    FROM household_registry h
-    JOIN household_memberships m ON m.household_id = h.id
-    JOIN family_users u ON u.id = m.user_id
-    WHERE h.storage_id = ? AND m.user_id = ?
-      AND h.disabled = 0 AND m.disabled = 0 AND u.disabled = 0
-      AND u.account_kind = 'person' AND m.role = 'owner'
-  `).get(householdId, userId)
-}
-
-function ownerOrThrow(identityDatabase, householdId, userId) {
-  const owner = activeOwner(identityDatabase, requireHousehold(householdId),
-    requireId(userId, 'verified owner'))
+function ownerOrThrow(identityDatabase, householdId, userId, adultCoAdmin=false) {
+  const owner = getHouseholdAdministrator(identityDatabase, requireHousehold(householdId),
+    requireId(userId, 'verified administrator'), {adultCoAdmin})
   if (!owner) throw new Error('Active household owner permission required.')
   return owner
 }
@@ -88,13 +76,13 @@ function transaction(identityDatabase, callback) {
 
 /** Owner-only, 72-hour member invitation. Return raw token exactly once. */
 export function issueHouseholdMemberInvitation(identityDatabase, {
-  householdId, serverVerifiedIssuerUserId, now = Date.now(), role = 'member',
+  householdId, serverVerifiedIssuerUserId, now = Date.now(), role = 'member', adultCoAdmin=false,
 }) {
   validNow(now)
   if (role !== 'member') throw new Error('Invitation cannot confer owner or hub privileges.')
   const token = randomBytes(32).toString('hex')
   const result = transaction(identityDatabase, () => {
-    const owner = ownerOrThrow(identityDatabase, householdId, serverVerifiedIssuerUserId)
+    const owner = ownerOrThrow(identityDatabase, householdId, serverVerifiedIssuerUserId, adultCoAdmin)
     const pending = identityDatabase.prepare(`
       SELECT COUNT(*) AS count FROM household_member_invitations
       WHERE household_id = ? AND revoked_at IS NULL AND redeemed_at IS NULL
@@ -119,10 +107,10 @@ export function issueHouseholdMemberInvitation(identityDatabase, {
 
 /** Owner-only metadata, never token hashes or raw invitation secrets. */
 export function listHouseholdMemberInvitations(identityDatabase, {
-  householdId, serverVerifiedOwnerUserId, now = Date.now(),
+  householdId, serverVerifiedOwnerUserId, now = Date.now(), adultCoAdmin=false,
 }) {
   validNow(now)
-  const owner = ownerOrThrow(identityDatabase, householdId, serverVerifiedOwnerUserId)
+  const owner = ownerOrThrow(identityDatabase, householdId, serverVerifiedOwnerUserId, adultCoAdmin)
   return identityDatabase.prepare(`
     SELECT id, created_at AS createdAt, expires_at AS expiresAt
     FROM household_member_invitations
@@ -134,12 +122,12 @@ export function listHouseholdMemberInvitations(identityDatabase, {
 
 /** Revoke a pending invitation only in the verified owner's household. */
 export function revokeHouseholdMemberInvitation(identityDatabase, {
-  householdId, serverVerifiedOwnerUserId, invitationId, now = Date.now(),
+  householdId, serverVerifiedOwnerUserId, invitationId, now = Date.now(), adultCoAdmin=false,
 }) {
   validNow(now)
   const inviteId = requireId(invitationId, 'invitation')
   return transaction(identityDatabase, () => {
-    const owner = ownerOrThrow(identityDatabase, householdId, serverVerifiedOwnerUserId)
+    const owner = ownerOrThrow(identityDatabase, householdId, serverVerifiedOwnerUserId, adultCoAdmin)
     return identityDatabase.prepare(`
       UPDATE household_member_invitations SET revoked_at = ?
       WHERE id = ? AND household_id = ?
@@ -157,7 +145,7 @@ export function revokeHouseholdMemberInvitation(identityDatabase, {
  * SQLite transaction, preventing half-created accounts or replay races.
  */
 export function redeemHouseholdMemberInvitation(identityDatabase, {
-  token, username, displayName, password, now = Date.now(),
+  token, username, displayName, password, now = Date.now(), adultCoAdmin=false,
 }) {
   validNow(now)
   if (typeof token !== 'string' || !VALID_TOKEN.test(token)) {
@@ -181,7 +169,7 @@ export function redeemHouseholdMemberInvitation(identityDatabase, {
     JOIN family_users u ON u.id = i.issuer_user_id
     WHERE i.token_hash = ? AND i.expires_at > ?
       AND i.revoked_at IS NULL AND i.redeemed_at IS NULL
-      AND h.disabled = 0 AND m.disabled = 0 AND m.role = 'owner'
+      AND h.disabled = 0 AND m.disabled = 0 AND ${householdAdministratorCondition(adultCoAdmin)}
       AND u.disabled = 0 AND u.account_kind = 'person'
   `).get(key, now)
   if (!current) throw new Error('Invalid or expired invitation.')
@@ -198,7 +186,7 @@ export function redeemHouseholdMemberInvitation(identityDatabase, {
       JOIN family_users u ON u.id = i.issuer_user_id
       WHERE i.id = ? AND i.token_hash = ? AND i.expires_at > ?
         AND i.revoked_at IS NULL AND i.redeemed_at IS NULL
-        AND h.disabled = 0 AND m.disabled = 0 AND m.role = 'owner'
+        AND h.disabled = 0 AND m.disabled = 0 AND ${householdAdministratorCondition(adultCoAdmin)}
         AND u.disabled = 0 AND u.account_kind = 'person'
     `).get(current.id, key, now)
     if (!valid) throw new Error('Invalid or expired invitation.')

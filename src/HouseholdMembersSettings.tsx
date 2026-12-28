@@ -3,7 +3,6 @@ import {
   parseTrustedShareRecipients, type TrustedShareRecipient,
 } from './eventSharingUiModel'
 import FamilyMemberAccessSettings from './FamilyMemberAccessSettings'
-import ChildListAccess from './ChildListAccess'
 import './HouseholdMembersSettings.css'
 
 type Household = {
@@ -96,7 +95,7 @@ function dateLabel(time: number) {
   })
 }
 
-export default function HouseholdMembersSettings({settingsToken, onPeopleChanged,onBack,onClose,canManageChildListAddition=false}: {settingsToken?:string;onPeopleChanged?:()=>void;onBack?:()=>void;onClose?:()=>void;canManageChildListAddition?:boolean} = {}) {
+export default function HouseholdMembersSettings({settingsToken, onPeopleChanged,onBack,onClose,canAdministerHousehold=false}: {settingsToken?:string;onPeopleChanged?:()=>void;onBack?:()=>void;onClose?:()=>void;canAdministerHousehold?:boolean} = {}) {
   const settingsHeaders=useCallback(() => settingsToken ? {'x-family-settings-visit':settingsToken} : undefined,[settingsToken])
   const [household, setHousehold] = useState<Household | null>(null)
   const [directory, setDirectory] = useState<{userId:number;linkedPersonName:string|null}[]>([])
@@ -120,7 +119,7 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
       throw new Error('This account does not have exactly one active household.')
     }
     const selected = info.households[0]
-    if (selected.role === 'owner') {
+    if (selected.role === 'owner' || canAdministerHousehold) {
       const [memberData, inviteData] = await Promise.all([
         getJson<unknown>('/api/households/members', { signal,headers:settingsHeaders() }),
         getJson<unknown>('/api/households/member-invitations', { signal,headers:settingsHeaders() }),
@@ -152,7 +151,7 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
       setConnectionsAvailable(false)
     }
     setHousehold(selected)
-  }, [settingsHeaders])
+  }, [settingsHeaders,canAdministerHousehold])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -172,7 +171,7 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
   }, [refresh])
 
   async function createInvitation() {
-    if (!household || household.role !== 'owner' || busy ||
+    if (!household || (household.role !== 'owner' && !canAdministerHousehold) || busy ||
       location.protocol !== 'https:') return
     setBusy(true)
     setError('')
@@ -207,7 +206,7 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
   }
 
   async function revokeInvitation(invitationId: number) {
-    if (busy || household?.role !== 'owner') return
+    if (busy || !household || (household.role !== 'owner' && !canAdministerHousehold)) return
     if (!window.confirm('Revoke this pending invitation? It will no longer work.')) return
     setBusy(true)
     setError('')
@@ -226,7 +225,7 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
   }
 
   async function removeMember(member: Member) {
-    if (busy || household?.role !== 'owner' || member.role !== 'member') return
+    if (busy || !household || (household.role !== 'owner' && !canAdministerHousehold) || member.role !== 'member') return
     if (!window.confirm('Remove ' + member.displayName +
       ' from this household? Their login and existing calendar data will not be deleted.')) return
     setBusy(true)
@@ -266,9 +265,9 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
             <div className="household-settings-section-head">
               <div>
                 <h2>{household.displayName}</h2>
-                <p>You belong to this household as a {household.role}.</p>
+                <p>You belong to this household as {household.role==='owner'?'the Owner':canAdministerHousehold?'an Adult administrator':'a member'}.</p>
               </div>
-              <span className="household-settings-role">{household.role}</span>
+              <span className="household-settings-role">{household.role==='owner'?'Owner':canAdministerHousehold?'Adult':household.role}</span>
             </div>
             <a href="/account" className="household-settings-account-link">
               Your account and trusted devices
@@ -297,7 +296,7 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
           </div>
 
 
-          {household.role === 'owner' ? (
+          {(household.role === 'owner' || canAdministerHousehold) ? (
             <>
               <div className="household-settings-card">
                 <div className="household-settings-section-head">
@@ -339,7 +338,7 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
                 </div>
               </div>
 
-              <FamilyMemberAccessSettings key={members.map(m=>m.userId).join(',')} onDirectory={setDirectory} settingsToken={settingsToken} onPeopleChanged={onPeopleChanged} />
+              <FamilyMemberAccessSettings key={members.map(m=>m.userId).join(',')} onDirectory={setDirectory} settingsToken={settingsToken} onPeopleChanged={onPeopleChanged} adultCoAdmin={canAdministerHousehold} canEditOwnerLink={household.role==='owner'} />
 
               <div className="household-settings-card">
                 <h2>Invite a household member</h2>
@@ -391,10 +390,7 @@ export default function HouseholdMembersSettings({settingsToken, onPeopleChanged
                 <p>Your household owner manages invitations and member access.
                   You can use your shared family calendar normally.</p>
               </div>
-              {canManageChildListAddition && <div className="household-settings-card">
-                <h2>Child permissions</h2>
-                <ChildListAccess />
-              </div>}
+
             </>
           )}
         </>

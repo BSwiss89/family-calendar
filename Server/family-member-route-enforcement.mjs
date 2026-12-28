@@ -136,10 +136,10 @@ export function requiredFamilyMemberActions(method, originalUrl, {personalAccoun
 
 /** Reject requests without a server-verified session and current membership. */
 export function authorizeFamilyMemberApiRequest(identityDatabase, {
-  serverVerifiedUserId, householdId, method, originalUrl,
+  serverVerifiedUserId, householdId, method, originalUrl, adultCoAdmin=false,
 }) {
   const member = getFamilyMemberAuthorization(identityDatabase, {
-    householdId, serverVerifiedUserId,
+    householdId, serverVerifiedUserId, adultCoAdmin,
   })
   if (!member) return { allowed: false, reason: 'unconfigured-or-revoked' }
   const required = requiredFamilyMemberActions(method, originalUrl, {personalAccount: true})
@@ -159,7 +159,7 @@ export function authorizeFamilyMemberApiRequest(identityDatabase, {
  * action label or household from request JSON, headers or browser storage.
  */
 export function installPrivateMemberRouteEnforcement(app, {
-  identityDatabase, trustedHousehold,
+  identityDatabase, trustedHousehold, adultCoAdmin=false,
 }) {
   if (!identityDatabase || typeof trustedHousehold !== 'function') {
     throw new Error('Trusted central identity and household resolver required.')
@@ -182,7 +182,7 @@ export function installPrivateMemberRouteEnforcement(app, {
         serverVerifiedUserId: request.familyAccount?.user_id,
         householdId: household.householdId,
         method: request.method,
-        originalUrl: request.originalUrl,
+        originalUrl: request.originalUrl, adultCoAdmin,
       })
     } catch (error) {
       console.error('Family member route policy unavailable:', error?.message)

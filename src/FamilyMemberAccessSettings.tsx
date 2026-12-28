@@ -33,7 +33,8 @@ const PERMISSIONS: Permission[] = [
   { action: 'members.invite', label: 'Invite members', adultOnly: true },
 ]
 
-function canConfigure(memberType: MemberType, permission: Permission): boolean {
+function canConfigure(memberType: MemberType, permission: Permission, adultCoAdmin=false): boolean {
+  if(adultCoAdmin && memberType !== 'child') return false
   if (permission.action === 'lists.addItems') return memberType === 'child'
   return memberType === 'adult' || (memberType === 'child' && !permission.adultOnly)
 }
@@ -85,10 +86,12 @@ type PermissionDraft = { action: string; enabled: boolean }
  * This page NEVER grants authority itself; the server checks the identity,
  * household membership, Owner password and requested action on each write.
  */
-export default function FamilyMemberAccessSettings({settingsToken,onPeopleChanged,onDirectory}: {
+export default function FamilyMemberAccessSettings({settingsToken,onPeopleChanged,onDirectory,adultCoAdmin=false,canEditOwnerLink=true}: {
   settingsToken?:string
   onPeopleChanged?:()=>void
   onDirectory?:(members:AccessMember[])=>void
+  adultCoAdmin?:boolean
+  canEditOwnerLink?:boolean
 } = {}) {
   const settingsHeaders=useCallback(() => settingsToken ? {'x-family-settings-visit':settingsToken} : undefined,[settingsToken])
   const [state, setState] = useState<'loading' | 'ready' | 'hidden' | 'error'>('loading')
@@ -117,7 +120,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
           : settingsToken && m.memberType === null ? 'new' : '',
       ])))
       setPermissionDrafts(Object.fromEntries(result.members.flatMap(member => {
-        const first = PERMISSIONS.find(p => canConfigure(member.memberType, p))
+        const first = PERMISSIONS.find(p => canConfigure(member.memberType, p, adultCoAdmin))
         return first ? [[member.userId, {
           action: first.action, enabled: member.allowedActions.includes(first.action),
         }]] : []
@@ -132,7 +135,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
         setError(problem instanceof Error ? problem.message : 'Member access is unavailable.')
       }
     }
-  }, [settingsHeaders, settingsToken, onDirectory])
+  }, [settingsHeaders, settingsToken, onDirectory, adultCoAdmin])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -153,7 +156,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
       body = { ...body, memberType }
     } else {
       const permission = permissionDrafts[member.userId]
-      if (!permission) return
+      if (!permission || (adultCoAdmin && member.memberType!=='child')) return
       body = { ...body, action: permission.action, enabled: permission.enabled }
     }
     setBusyId(member.userId)
@@ -165,6 +168,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
       setOwnerPassword('')
       await load()
       setNotice('Account setting saved for ' + member.displayName + '.')
+      if(kind==='type')window.dispatchEvent(new Event('family-calendar:personal-identity-changed'))
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'Could not save member setting.')
     } finally {
@@ -183,7 +187,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
     finally{setBusyId(null)}
   }
   async function saveLink(member:AccessMember) {
-    if (busyId !== null || !data) return
+    if (busyId !== null || !data || (member.memberType==='owner' && !canEditOwnerLink)) return
     const id = member.userId
     const selection = personDrafts[id]
     const profile = data.availablePeople.find(row => String(row.id) === selection)
@@ -224,7 +228,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
       setOwnerPassword('')
       await load()
       setNotice('Profile setting saved for @'+member.username+'.')
-      if (member.memberType === 'owner') window.dispatchEvent(new Event('family-calendar:personal-identity-changed'))
+      window.dispatchEvent(new Event('family-calendar:personal-identity-changed'))
     } catch (problem) {
       await load()
       setError(created ? 'Profile created. Check the current link before retrying. Choose the existing profile if it is still unlinked.'
@@ -249,7 +253,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
   return (
     <div className="household-settings-card family-member-access" aria-label="Family member account permissions">
       <h2>People roles and permissions</h2>
-      <p>{settingsToken?'Owner settings are unlocked for this visit.':'Only your Owner account can change these settings. Your password is checked for each saved change.'} Personal phones do not need a four-digit Calendar PIN.</p>
+      <p>{settingsToken?'Household settings are unlocked for this visit.':'Only your Owner account can change these settings. Your password is checked for each saved change.'} Personal phones do not need a four-digit Calendar PIN.</p>
       {!settingsToken && <label className="family-member-access-password">
         Owner account password
         <input type="password" autoComplete="current-password" value={ownerPassword}
@@ -259,12 +263,13 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
       {!settingsToken && <SharedHomePinSettings ownerPassword={ownerPassword}
         clearOwnerPassword={() => setOwnerPassword('')} />}
       {settingsToken && <div>
+        {adultCoAdmin && <p>Adults have full household access. Configure individual permissions only for Child accounts.</p>}
         <p>Choose a role and a calendar profile for each new login. Profiles can also be used without a login. Selecting an avatar never changes account permissions.</p>
         {data.availablePeople.some(person => !data.members.some(m => m.linkedPersonId === person.id)) &&
           <h3>Profiles without a login</h3>}
         {data.availablePeople.filter(person=>!data.members.some(member=>member.linkedPersonId===person.id)).map(person=>{
           const kind=person.memberType??null
-          const choices=PERMISSIONS.filter(permission=>canConfigure(kind,permission))
+          const choices=PERMISSIONS.filter(permission=>canConfigure(kind,permission,adultCoAdmin))
           const selected=choices.find(permission=>permission.action===profileActions[person.id])??choices[0]
           return <section className="family-member-access-member" key={person.id} aria-label={'Profile role for '+person.name}>
             <div className="family-member-access-heading"><strong>{person.name}</strong><span>No login · {kind??'Not configured'}</span></div>
@@ -288,7 +293,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
       {data.members.map(member => {
         const kind = member.memberType
         const chosen = permissionDrafts[member.userId]
-        const configured = PERMISSIONS.filter(permission => canConfigure(kind, permission))
+        const configured = PERMISSIONS.filter(permission => canConfigure(kind, permission, adultCoAdmin))
         const role = roleDrafts[member.userId] ?? ''
         const person = personDrafts[member.userId] ?? ''
         const isBusy = busyId !== null
@@ -325,7 +330,7 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
                   onClick={() => void save(member, 'type')}>Save type</button>}
               </div>
             )}
-            <div className="family-member-access-field">
+            {kind==='owner'&&!canEditOwnerLink?<p>The Owner controls their own linked profile.</p>:<div className="family-member-access-field">
               <label htmlFor={'family-member-person-' + member.userId}>Linked Person</label>
               <select id={'family-member-person-' + member.userId}
                 value={person} disabled={isBusy || (!setup && kind === null)}
@@ -354,8 +359,9 @@ export default function FamilyMemberAccessSettings({settingsToken,onPeopleChange
                 onClick={() => void saveLink(member)}>
                 {setup ? 'Finish setup' : person === 'new' ? 'Create linked profile' : person ? 'Save Person' : 'Unlink profile'}
               </button>
-            </div>
-            {(kind === 'adult' || kind === 'child') && chosen && (
+            </div>}
+            {adultCoAdmin&&kind==='adult'&&<p>Full household access</p>}
+            {(kind === 'adult' || kind === 'child') && chosen && configured.length>0 && (
               <div className="family-member-access-field">
                 <label htmlFor={'family-member-action-' + member.userId}>Permission</label>
                 <select id={'family-member-action-' + member.userId} disabled={isBusy}

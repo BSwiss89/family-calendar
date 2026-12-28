@@ -1,7 +1,8 @@
+import { getHouseholdAdministrator } from './household-memberships.mjs'
 // Central-identity-only revocation. Never delete logins, People, calendar data,
 // uploads, or access belonging to another household.
 export function revokeHouseholdMemberAccess(identityDatabase, {
-  householdId, serverVerifiedOwnerUserId, targetUserId,
+  householdId, serverVerifiedOwnerUserId, targetUserId, adultCoAdmin=false,
 }) {
   if (typeof householdId !== 'string' ||
       !/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(householdId) ||
@@ -14,14 +15,7 @@ export function revokeHouseholdMemberAccess(identityDatabase, {
   }
   identityDatabase.exec('BEGIN IMMEDIATE')
   try {
-    const owner = identityDatabase.prepare(`
-      SELECT h.id AS householdKey FROM household_registry h
-      JOIN household_memberships m ON m.household_id = h.id
-      JOIN family_users u ON u.id = m.user_id
-      WHERE h.storage_id = ? AND m.user_id = ?
-        AND h.disabled = 0 AND m.disabled = 0 AND m.role = 'owner'
-        AND u.disabled = 0 AND u.account_kind = 'person'
-    `).get(householdId, serverVerifiedOwnerUserId)
+    const owner = getHouseholdAdministrator(identityDatabase,householdId,serverVerifiedOwnerUserId,{adultCoAdmin})
     if (!owner) throw new Error('Active household owner permission required.')
 
     // Scope the update to the specific household and an active person member.

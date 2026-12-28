@@ -2,7 +2,7 @@
 // Not wired to the existing LIVE/TEST HTTP application or device profile picker.
 // Callers MUST derive userId, householdId, actor and Home session trust from
 // validated server sessions; People selection and request JSON grant no authority.
-import { createHouseholdMembershipTables } from './household-memberships.mjs'
+import { createHouseholdMembershipTables, getHouseholdAdministrator } from './household-memberships.mjs'
 
 export const FAMILY_ACTIONS = Object.freeze([
   'calendar.view', 'events.create', 'events.edit', 'events.delete',
@@ -66,9 +66,10 @@ function activeMembership(database, userId, householdId) {
   ].join(' ')).get(userId, householdId)
 }
 
-function assertOwner(database, householdId, serverVerifiedOwnerUserId) {
-  const owner = activeMembership(database, requireId(serverVerifiedOwnerUserId, 'owner'), householdId)
-  if (!owner || owner.role !== 'owner') throw new Error('Active household Owner required.')
+function assertOwner(database, householdId, serverVerifiedOwnerUserId, adultCoAdmin=false) {
+  const admin = getHouseholdAdministrator(database, householdId, requireId(serverVerifiedOwnerUserId, 'administrator'), {adultCoAdmin})
+  if (!admin) throw new Error('Active household Owner required.')
+  return admin
 }
 
 function assertTargetMember(database, householdId, targetUserId) {
@@ -118,7 +119,7 @@ export function createFamilyMemberAccessTables(database) {
 // untouched; linking a People row requires verification against that household's
 // separate calendar database in a later, reviewed gateway integration.
 export function setFamilyMemberType(database, {
-  householdId, serverVerifiedOwnerUserId, targetUserId, memberType,
+  householdId, serverVerifiedOwnerUserId, targetUserId, memberType, adultCoAdmin=false,
 }) {
   const home = requireHouseholdId(householdId)
   if (memberType !== 'adult' && memberType !== 'child') {
@@ -127,7 +128,7 @@ export function setFamilyMemberType(database, {
   createFamilyMemberAccessTables(database)
   database.exec('BEGIN IMMEDIATE')
   try {
-    assertOwner(database, home, serverVerifiedOwnerUserId)
+    assertOwner(database, home, serverVerifiedOwnerUserId, adultCoAdmin)
     assertTargetMember(database, home, targetUserId)
     const household = database.prepare(
       'SELECT id FROM household_registry WHERE storage_id = ? AND disabled = 0'
@@ -157,8 +158,8 @@ function writeGrant(database, targetUserId, householdKey, action, enabled) {
 }
 
 // Adult delegation is deliberately narrower than the Owner settings API.
-export function childListOptions(db, householdId, adultId) {
-  const actor = getFamilyMemberAuthorization(db, { householdId, serverVerifiedUserId: adultId })
+export function childListOptions(db, householdId, adultId, {adultCoAdmin=false}={}) {
+  const actor = getFamilyMemberAuthorization(db, { householdId, serverVerifiedUserId: adultId, adultCoAdmin })
   if (actor?.role !== 'adult' || !actor.permissions.includes('lists.view')) return null
   const children = db.prepare(`SELECT a.user_id AS userId, u.username
     FROM family_member_access a
@@ -175,11 +176,11 @@ export function childListOptions(db, householdId, adultId) {
   })
 }
 
-export function setChildListAddition(db, householdId, adultId, childId, enabled) {
+export function setChildListAddition(db, householdId, adultId, childId, enabled, {adultCoAdmin=false}={}) {
   if (typeof enabled !== 'boolean') return false
   db.exec('BEGIN IMMEDIATE')
   try {
-    const child = childListOptions(db, householdId, adultId)?.find(row => row.userId === childId)
+    const child = childListOptions(db, householdId, adultId,{adultCoAdmin})?.find(row => row.userId === childId)
     if (!child || (enabled && (!child.canView || child.fullEdit))) {
       db.exec('ROLLBACK')
       return false
@@ -195,7 +196,7 @@ export function setChildListAddition(db, householdId, adultId, childId, enabled)
 }
 
 export function setFamilyMemberPermission(database, {
-  householdId, serverVerifiedOwnerUserId, targetUserId, action, enabled,
+  householdId, serverVerifiedOwnerUserId, targetUserId, action, enabled, adultCoAdmin=false,
 }) {
   const home = requireHouseholdId(householdId)
   if (!ACTIONS.has(action) || OWNER_ONLY.has(action)) {
@@ -205,7 +206,7 @@ export function setFamilyMemberPermission(database, {
   createFamilyMemberAccessTables(database)
   database.exec('BEGIN IMMEDIATE')
   try {
-    assertOwner(database, home, serverVerifiedOwnerUserId)
+    assertOwner(database, home, serverVerifiedOwnerUserId, adultCoAdmin)
     assertTargetMember(database, home, targetUserId)
     const row = database.prepare([
       'SELECT a.household_id AS householdKey, a.member_type AS memberType',
@@ -213,6 +214,7 @@ export function setFamilyMemberPermission(database, {
       'WHERE a.user_id = ? AND h.storage_id = ?',
     ].join(' ')).get(targetUserId, home)
     if (!row) throw new Error('Member must be enrolled before granting permissions.')
+    if (adultCoAdmin && row.memberType === 'adult') throw new Error('Adult administrative access is not configurable.')
     if (row.memberType === 'child' && ADULT_ONLY.has(action)) {
       throw new Error('Adult administrative permission requires an Adult account.')
     }
@@ -231,7 +233,7 @@ export function setFamilyMemberPermission(database, {
 // events, assignments or photos are created, renamed or modified.
 export function setFamilyMemberPersonLink(identityDatabase, {
   householdId, serverVerifiedOwnerUserId, targetUserId, personId, householdDatabase,
-  initialRole, expectedPersonId, expectedPreset,
+  initialRole, expectedPersonId, expectedPreset, adultCoAdmin=false,
 }) {
   const home = requireHouseholdId(householdId)
   const target = requireId(targetUserId, 'target user')
@@ -244,7 +246,7 @@ export function setFamilyMemberPersonLink(identityDatabase, {
   createFamilyMemberAccessTables(identityDatabase)
   identityDatabase.exec('BEGIN IMMEDIATE')
   try {
-    assertOwner(identityDatabase, home, serverVerifiedOwnerUserId)
+    const admin = assertOwner(identityDatabase, home, serverVerifiedOwnerUserId, adultCoAdmin)
     const member = identityDatabase.prepare([
       'SELECT m.role AS membershipRole, a.member_type AS memberType, a.person_id AS personId,',
       'h.id AS householdKey FROM household_memberships m',
@@ -258,6 +260,8 @@ export function setFamilyMemberPersonLink(identityDatabase, {
     if (!member || !['owner', 'member'].includes(member.membershipRole)) {
       throw new Error('Target must be an active household person account.')
     }
+    // A co-admin cannot reassign or unlink the sole Owner's login identity.
+    if (member.membershipRole === 'owner' && admin.membershipRole !== 'owner') throw new Error('Target must be a non-Owner household member.')
     // Check the previous mapping inside the same write transaction as the new link.
     const currentId = member.personId !== null && householdDatabase.prepare(
       'SELECT 1 FROM people WHERE id = ?'
@@ -323,13 +327,13 @@ export function setFamilyMemberPersonLink(identityDatabase, {
 // its Person link against the verified household's calendar DB. A removed
 // profile immediately loses task attribution; avatar selection is ignored.
 export function getVerifiedFamilyMemberAuthorization(identityDatabase, {
-  householdId, serverVerifiedUserId, householdDatabase,
+  householdId, serverVerifiedUserId, householdDatabase, adultCoAdmin=false,
 }) {
   if (!householdDatabase || typeof householdDatabase.prepare !== 'function') {
     return null
   }
   const actor = getFamilyMemberAuthorization(identityDatabase, {
-    householdId, serverVerifiedUserId,
+    householdId, serverVerifiedUserId, adultCoAdmin,
   })
   if (!actor || actor.personId === null) return actor
   const linkedPerson = householdDatabase.prepare(
@@ -340,7 +344,7 @@ export function getVerifiedFamilyMemberAuthorization(identityDatabase, {
 
 // Read membership from the CENTRAL identity DB for EACH protected request.
 // A member with no enrolled Adult/Child type is denied pending migration.
-export function getFamilyMemberAuthorization(database, { householdId, serverVerifiedUserId }) {
+export function getFamilyMemberAuthorization(database, { householdId, serverVerifiedUserId, adultCoAdmin=false }) {
   if (!Number.isSafeInteger(serverVerifiedUserId) || serverVerifiedUserId < 1 ||
       typeof householdId !== 'string' ||
       !/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(householdId)) return null
@@ -360,6 +364,9 @@ export function getFamilyMemberAuthorization(database, { householdId, serverVeri
     return { role: 'owner', personId: row.personId ?? null, permissions: [...FAMILY_ACTIONS] }
   }
   if (row.membershipRole !== 'member' || !['adult', 'child'].includes(row.memberType)) return null
+  // In the reviewed dashboard, Adult is full household access, not a grant bundle.
+  // Ignore old Adult overrides without mutating them; Child grants remain exact.
+  if (adultCoAdmin && row.memberType === 'adult') return { role: 'adult', personId: row.personId ?? null, permissions: FAMILY_ACTIONS.filter(action=>action!=='ownership.transfer') }
   const permissions = new Set(row.memberType === 'adult' ? ADULT_DEFAULTS : CHILD_DEFAULTS)
   const grants = database.prepare([
     'SELECT action, enabled FROM family_member_grants',
@@ -398,10 +405,11 @@ export function canActFromHome({ serverVerifiedHomeDevice, actor = null, action,
 
 /** Unlinked People have policy presets, not login identities. Never authorize
  * an action by a selected avatar. Linking a real account is an Owner action. */
-export function readFamilyProfilePreset(db,householdId,person){
+export function readFamilyProfilePreset(db,householdId,person,{adultCoAdmin=false}={}){
  const row=db.prepare(`SELECT p.member_type,p.grants_json FROM family_profile_role_presets p
  JOIN household_registry h ON h.id=p.household_id WHERE h.storage_id=? AND p.person_id=?`).get(householdId,person.id)
  if(!row)return {memberType:null,allowedActions:[]}
+ if(adultCoAdmin&&row.member_type==='adult')return {memberType:'adult',allowedActions:FAMILY_ACTIONS.filter(action=>action!=='ownership.transfer')}
  const grants=JSON.parse(row.grants_json)
  const permissions=new Set(row.member_type==='adult'?ADULT_DEFAULTS:CHILD_DEFAULTS)
  for(const [action,enabled] of Object.entries(grants)){
@@ -410,8 +418,8 @@ export function readFamilyProfilePreset(db,householdId,person){
  }
  return {memberType:row.member_type,allowedActions:[...permissions]}
 }
-export function saveFamilyProfilePreset(db,{householdId,serverVerifiedOwnerUserId,person,memberType,action,enabled}){
- assertOwner(db,householdId,serverVerifiedOwnerUserId)
+export function saveFamilyProfilePreset(db,{householdId,serverVerifiedOwnerUserId,person,memberType,action,enabled,adultCoAdmin=false}){
+ assertOwner(db,householdId,serverVerifiedOwnerUserId,adultCoAdmin)
  if(!person||!Number.isSafeInteger(person.id)||person.id<1||typeof person.name!=='string')throw Error('Invalid Person.')
  const home=db.prepare('SELECT id FROM household_registry WHERE storage_id=?').get(householdId)
  const linked=db.prepare('SELECT 1 FROM family_member_access WHERE household_id=? AND person_id=?').get(home.id,person.id)
@@ -423,8 +431,9 @@ export function saveFamilyProfilePreset(db,{householdId,serverVerifiedOwnerUserI
  }else{
   const row=db.prepare('SELECT member_type,grants_json FROM family_profile_role_presets WHERE household_id=? AND person_id=?').get(home.id,person.id)
   if(!row||!ACTIONS.has(action)||OWNER_ONLY.has(action)||(row.member_type==='child'&&ADULT_ONLY.has(action))||typeof enabled!=='boolean')throw Error('Choose a valid profile permission.')
+  if(adultCoAdmin&&row.member_type==='adult')throw Error('Adult administrative access is not configurable.')
   const grants=JSON.parse(row.grants_json);grants[action]=enabled
   db.prepare('UPDATE family_profile_role_presets SET grants_json=? WHERE household_id=? AND person_id=?').run(JSON.stringify(grants),home.id,person.id)
  }
- return readFamilyProfilePreset(db,householdId,person)
+ return readFamilyProfilePreset(db,householdId,person,{adultCoAdmin})
 }

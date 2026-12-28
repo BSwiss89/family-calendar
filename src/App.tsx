@@ -1798,14 +1798,13 @@ async function prepareCaptureImage(
 }
 
 function App({personalAccount,protectOwnerSettings=false}: {personalAccount?:PersonalCalendarIdentity;protectOwnerSettings?:boolean} = {}) {
-  // Owner is a locked personal identity too, but keeps existing Owner UI grants.
-  const personalMember = personalAccount?.memberType === 'owner' ? undefined : personalAccount
+  // Personal identity is still locked to the actual login. Only a Child has
+  // configurable action restrictions; enrolled Adults share Owner household UI.
+  const personalMember = personalAccount?.memberType === 'child' ? personalAccount : undefined
   const can = (action:string) => !personalMember || personalMember.allowedActions.includes(action)
-  // Children keep basic account Settings; Adults share the full menu layout.
-  // Access to routine settings remains an independent permission.
   const accountOnlySettings = personalMember?.memberType === 'child'
-  const personalAdult = personalMember?.memberType === 'adult'
-  const canManageRoutineSettings = can('settings.manage') && !accountOnlySettings
+  const personalAdministrator = personalAccount?.memberType === 'owner' || personalAccount?.memberType === 'adult'
+  const canManageRoutineSettings = !accountOnlySettings
   const editLists = can('lists.edit')
   const addListItems = editLists || (can('lists.view') && can('lists.addItems'))
   const canAdd = can('events.create') || addListItems || can('recipes.edit')
@@ -14377,15 +14376,6 @@ return (
             {item.label}
           </button>
         ))}
-        {personalAccount && <button
-          type="button"
-          className="mobile-page-menu-option"
-          onClick={() => {
-            setMobileNavMenuOpen(false)
-            setQuickAddOpen(false)
-            setMobileSettingsOpen(true)
-          }}
-        >Settings</button>}
       </div>
     </>
   )}
@@ -14462,6 +14452,7 @@ return (
     </span>
   </div>
 
+  {!canAdd && personalAccount && <button type="button" className="mobile-capture-button" aria-label="Settings" onClick={()=>{setMobileNavMenuOpen(false);setQuickAddOpen(false);setMobileSettingsOpen(true)}}><span aria-hidden="true">⚙</span></button>}
   {canAdd && <button
   type="button"
   className={`mobile-capture-button ${arneyPlusListening ? 'arney-plus-listening' : ''}`}
@@ -16279,22 +16270,20 @@ createPortal(
         </button>
       </div>
       {accountOnlySettings && personalAccount ? <PersonalAccountSignOut username={personalAccount.username} /> : <>
-      {personalAdult && personalAccount && <PersonalAccountSignOut username={personalAccount.username} />}
-      {personalAccount && !personalAdult && <button className="mobile-settings-option" type="button" onClick={() => window.location.assign('/account')}>
+      {personalAccount && <button className="mobile-settings-option" type="button" onClick={() => window.location.assign('/account')}>
         Switch account · @{personalAccount.username}
         <span aria-hidden="true">›</span>
       </button>}
       {protectOwnerSettings&&!settingsToken ? <form onSubmit={event=>void unlockOwnerSettings(event,settingsPinEnabled===false&&!settingsRecovery)} className="family-member-access-password">
         {settingsPinEnabled===null?<p>Checking Settings protection…</p>:settingsPinEnabled===false&&!settingsRecovery?<button type="submit" className="mobile-settings-option" disabled={settingsBusy}>{settingsBusy?'Opening…':'Open Settings'}</button>:<>
-        <p>{settingsRecovery?'Use your Owner password to recover Settings access and change the PIN.':'Enter your four-digit Settings PIN.'}</p>
-        <label>{settingsRecovery?'Owner password':'Settings PIN'} <input type="password" inputMode={settingsRecovery?'text':'numeric'} autoComplete={settingsRecovery?'current-password':'off'} value={settingsPassword} onChange={event=>setSettingsPassword(settingsRecovery?event.target.value:event.target.value.replace(/\D/g,'').slice(0,4))} maxLength={settingsRecovery?200:4} required /></label>
+        <p>{settingsRecovery?'Use your account password to recover Settings access and change the PIN.':'Enter your four-digit Settings PIN.'}</p>
+        <label>{settingsRecovery?'Account password':'Settings PIN'} <input type="password" inputMode={settingsRecovery?'text':'numeric'} autoComplete={settingsRecovery?'current-password':'off'} value={settingsPassword} onChange={event=>setSettingsPassword(settingsRecovery?event.target.value:event.target.value.replace(/\D/g,'').slice(0,4))} maxLength={settingsRecovery?200:4} required /></label>
         <button type="submit" className="mobile-settings-option" disabled={settingsBusy||!settingsPassword||(!settingsRecovery&&settingsPassword.length!==4)}>{settingsBusy?'Unlocking…':'Unlock settings'}</button>
-        <button type="button" className="mobile-settings-option" onClick={()=>{setSettingsRecovery(!settingsRecovery);setSettingsPassword('');setSettingsError('')}}>{settingsRecovery?'Use PIN instead':'Forgot PIN? Use Owner password'}</button>
+        <button type="button" className="mobile-settings-option" onClick={()=>{setSettingsRecovery(!settingsRecovery);setSettingsPassword('');setSettingsError('')}}>{settingsRecovery?'Use PIN instead':'Forgot PIN? Use account password'}</button>
         </>}
         {settingsError&&<p role="alert">{settingsError}</p>}
       </form> : <>
       <p>Manage your family calendar preferences.</p>
-      {personalAdult && !canManageRoutineSettings && <p>Your household owner controls access to routine settings.</p>}
       {protectOwnerSettings&&<section className="family-member-access-member">
         <button type="button" className="mobile-settings-option" onClick={()=>{setSettingsPinEdit(!settingsPinEdit);setNewSettingsPin('');setConfirmSettingsPin('');setSettingsError('')}}>Settings PIN · {settingsPinEnabled?'On':'Off'} <span aria-hidden="true">›</span></button>
         {settingsPinEdit&&<div className="family-member-access-password">
@@ -16406,7 +16395,7 @@ createPortal(
   document.body
 )}
 
-      {page === 'householdMembers' && !accountOnlySettings && <HouseholdMembersSettings settingsToken={settingsToken||undefined} onPeopleChanged={()=>{void loadPeople()}} canManageChildListAddition={personalAdult && can('lists.view')} onBack={protectOwnerSettings||personalAdult?()=>{setPageState('home');setMobileSettingsOpen(true)}:undefined} onClose={protectOwnerSettings||personalAdult?()=>{if(protectOwnerSettings)lockOwnerSettings();setPageState('home');setMobileSettingsOpen(false)}:undefined} />}
+      {page === 'householdMembers' && !accountOnlySettings && <HouseholdMembersSettings settingsToken={settingsToken||undefined} onPeopleChanged={()=>{void loadPeople()}} canAdministerHousehold={personalAdministrator} onBack={protectOwnerSettings?()=>{setPageState('home');setMobileSettingsOpen(true)}:undefined} onClose={protectOwnerSettings?()=>{lockOwnerSettings();setPageState('home');setMobileSettingsOpen(false)}:undefined} />}
       {page === 'invitations' && (
         <div className="mobile-invitation-back">
           <button type="button" onClick={() => setPage('home')}>

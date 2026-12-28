@@ -62,7 +62,7 @@ const account = {memberType:role, allowedActions, username:'fixturemember', disp
 // The unrelated What's New notice is already acknowledged on this fixture device.
 acknowledgeRelease(localStorage, releaseAcknowledgementKey(account.accountKey, account.linkedPersonId));
 createRoot(document.getElementById('root')).render(React.createElement(App, {
-  personalAccount:account, protectOwnerSettings:role==='owner',
+  personalAccount:account, protectOwnerSettings:role!=='child',
 }));
 </script></body></html>`
 
@@ -236,15 +236,16 @@ test('profile lifecycle in the real React picker', {timeout: 120000}, async t =>
       assert.equal(layout.broken, 'center')
     })
 
-    await t.test('personal Settings keep Child sign-out and Adult permissions separated', async () => {
+    await t.test('personal Settings are shared by Owner and Adult; page menu stays navigation-only', async () => {
       const mobileBrowser = await webkit.launch({headless:true})
       try {
         for (const scenario of [
           {label:'mobile read-only Child', driver:mobileBrowser, mobile:true, role:'child', add:false, manage:false},
           {label:'mobile add-only Child', driver:mobileBrowser, mobile:true, role:'child', add:true, manage:false},
           {label:'desktop Child', driver:browser, mobile:false, role:'child', add:false, manage:true},
-          {label:'mobile restricted Adult', driver:mobileBrowser, mobile:true, role:'adult', add:false, manage:false},
-          {label:'desktop delegated-settings Adult', driver:browser, mobile:false, role:'adult', add:false, manage:true},
+          {label:'mobile Adult', driver:mobileBrowser, mobile:true, role:'adult', add:false, manage:false},
+          {label:'mobile Owner', driver:mobileBrowser, mobile:true, role:'owner', add:false, manage:false},
+          {label:'desktop Adult', driver:browser, mobile:false, role:'adult', add:false, manage:true},
         ]) {
           const context = await scenario.driver.newContext(scenario.mobile
             ? {viewport:{width:390,height:844},isMobile:true,hasTouch:true}
@@ -254,8 +255,7 @@ test('profile lifecycle in the real React picker', {timeout: 120000}, async t =>
             page.setDefaultTimeout(15000)
             const requests = []
             let logoutAttempts = 0
-            let childAddition = false
-            const childRequests = []
+            const token = 'a'.repeat(64)
             const ownerRequests = []
             await page.route('**/*', route => new URL(route.request().url()).origin === origin
               ? route.continue() : route.abort())
@@ -274,24 +274,24 @@ test('profile lifecycle in the real React picker', {timeout: 120000}, async t =>
               if (url.pathname === '/api/auth/status')
                 return send({enabled:true,authenticated:true,username:'fixturemember',personalProfileLocked:true})
               if (url.pathname === '/api/households')
-                return send({households:[{householdId:'fixture-home',displayName:'Fixture household',role:'member'}],selectedHouseholdId:'fixture-home'})
+                return send({households:[{householdId:'fixture-home',displayName:'Fixture household',role:scenario.role==='owner'?'owner':'member'}],selectedHouseholdId:'fixture-home'})
               if (url.pathname === '/api/shared-events/recipients') return send({recipients:[]})
-              if (url.pathname === '/api/households/child-list-addition') {
-                if (scenario.role !== 'adult') return send({error:'Forbidden'},403)
-                if (method === 'GET') {
-                  childRequests.push('GET')
-                  return send({children:[{userId:2,username:'fixturechild',enabled:childAddition,canView:true,fullEdit:false}]})
-                }
-                const body = route.request().postDataJSON()
-                childRequests.push(body)
-                if (method !== 'POST' || body.childId !== 2 || typeof body.enabled !== 'boolean' || body.password !== 'fixture-password')
-                  return send({error:'Forbidden'},403)
-                childAddition = body.enabled
-                return send({ok:true})
-              }
-              if (/^\/api\/households\/(members|member-invitations|people)(?:\/|$)/.test(url.pathname)) {
+              if (url.pathname === '/api/households/settings-pin') return send({pinEnabled:false})
+              if (url.pathname === '/api/households/settings-unlock') return send({token,idleMinutes:30})
+              if (url.pathname === '/api/households/settings-lock') return send({ok:true})
+              if (url.pathname === '/api/households/child-list-addition') throw new Error('Old list permission interface must not be called')
+              if (/^\/api\/households\/(members|member-invitations|member-access|people)(?:\/|$)/.test(url.pathname)) {
                 ownerRequests.push(url.pathname)
-                return send({error:'Forbidden'},403)
+                if (scenario.role==='child' || route.request().headers()['x-family-settings-visit']!==token) return send({error:'Forbidden'},403)
+                const members = [
+                  {userId:1,username:'fixtureowner',displayName:'Fixture Owner',role:'owner',memberType:'owner',linkedPersonId:1,linkedPersonName:'Fixture Member',allowedActions:[]},
+                  {userId:2,username:'fixtureadult',displayName:'Fixture Adult',role:'member',memberType:'adult',linkedPersonId:2,linkedPersonName:'Fixture Adult',allowedActions:[]},
+                  {userId:3,username:'fixturechild',displayName:'Fixture Child',role:'member',memberType:'child',linkedPersonId:3,linkedPersonName:'Fixture Child',allowedActions:['lists.view']},
+                ]
+                if(url.pathname.endsWith('/members')) return send({members})
+                if(url.pathname.endsWith('/member-invitations')) return send({invitations:[]})
+                if(url.pathname.endsWith('/member-access')) return send({members,availablePeople:[{id:1,name:'Fixture Member'},{id:2,name:'Fixture Adult'},{id:3,name:'Fixture Child'}]})
+                return send({error:'Unexpected administration request'},403)
               }
               if (url.pathname === '/api/people') return send([{id:1,name:'Fixture Member',color:'#123456',image:null}])
               if (['/api/events','/api/lists','/api/shopping-stores','/api/recipes','/api/meal-plans','/api/meal-plan-items'].includes(url.pathname)) return send([])
@@ -301,48 +301,51 @@ test('profile lifecycle in the real React picker', {timeout: 120000}, async t =>
             await page.goto(origin + '/__personal_settings_fixture?role=' + scenario.role + '&add=' + Number(scenario.add) + '&manage=' + Number(scenario.manage))
             await page.getByRole('heading',{name:'Home',exact:true}).waitFor()
             if (scenario.mobile) {
-              if (scenario.add) {
+              await page.getByRole('button',{name:/Open page menu/}).tap()
+              const menu=page.getByRole('dialog',{name:'Choose a page'})
+              await menu.waitFor()
+              assert.equal(await menu.getByRole('button',{name:'Settings',exact:true}).count(),0,scenario.label)
+              await menu.getByRole('button',{name:'Home',exact:true}).tap()
+              if (scenario.add || scenario.role!=='child') {
                 await page.getByRole('button',{name:/Tap for Quick Add/}).tap()
                 await page.getByRole('dialog',{name:'Quick Add actions'}).getByRole('button',{name:/Settings/}).tap()
               } else {
                 assert.equal(await page.getByRole('button',{name:/Tap for Quick Add/}).count(),0,scenario.label)
-                await page.getByRole('button',{name:/Open page menu/}).tap()
-                await page.getByRole('dialog',{name:'Choose a page'}).getByRole('button',{name:'Settings',exact:true}).tap()
+                await page.locator('button.mobile-capture-button[aria-label="Settings"]').tap()
               }
             } else {
               await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Settings',exact:true}).click()
             }
             const settings = page.getByRole('dialog',{name:'Settings',exact:true})
-            await settings.getByText('Signed in as @fixturemember',{exact:true}).waitFor()
             if (scenario.role === 'child') {
+              await settings.getByText('Signed in as @fixturemember',{exact:true}).waitFor()
               assert.equal(await settings.getByRole('button').count(),2,scenario.label + ': only Close and Sign out')
               assert.equal(await settings.getByRole('button',{name:/Switch|Manage People|Customize|Household|Invitations|Arney|Shopping Stores|PIN/i}).count(),0,scenario.label)
+              assert.deepEqual(ownerRequests,[])
+              await settings.getByRole('button',{name:'Sign out',exact:true}).click()
+              if (scenario.label === 'mobile read-only Child') {
+                await settings.getByRole('alert').filter({hasText:'Could not sign out'}).waitFor()
+                assert.equal(new URL(page.url()).pathname,'/__personal_settings_fixture')
+                await settings.getByRole('button',{name:'Sign out',exact:true}).click()
+              }
+              await page.waitForURL(origin + '/login')
+              assert.deepEqual(requests,scenario.label === 'mobile read-only Child' ? ['POST','POST'] : ['POST'])
             } else {
-              const members = settings.getByRole('button',{name:'Household & Members',exact:true})
-              assert.equal(await members.isEnabled(),true,scenario.label)
-              for (const name of ['Manage People','Customize Home','Shopping Stores']) {
-                assert.equal(await settings.getByRole('button',{name,exact:true}).isEnabled(),scenario.manage,scenario.label + ': ' + name)
+              await settings.getByRole('button',{name:'Open Settings',exact:true}).click()
+              for (const name of ['Switch account · @fixturemember','Settings PIN · Off','Household & Members','Invitations','Arney Voice Settings','Manage People','Customize Home','Shopping Stores']) {
+                const button=settings.getByRole('button',{name,exact:true})
+                await button.waitFor()
+                assert.equal(await button.isEnabled(),true,scenario.label + ': ' + name)
               }
-              assert.equal(await settings.getByRole('button',{name:/^Switch account|^Invitations\b|^Arney Voice Settings$|^Settings PIN\b|^Unlock settings$/i}).count(),0,scenario.label)
-              await members.click()
-              const household = page.getByRole('region',{name:'Household & Members settings'})
+              await settings.getByRole('button',{name:'Household & Members',exact:true}).click()
+              const household=page.getByRole('region',{name:'Household & Members settings'})
               await household.getByRole('heading',{name:'Fixture household',exact:true}).waitFor()
-              await household.getByRole('button',{name:'Child list permissions',exact:true}).click()
-              const child = household.getByRole('checkbox',{name:'@fixturechild',exact:true})
+              const child=household.getByRole('region',{name:'Account settings for Fixture Child'})
               await child.waitFor()
-              assert.equal(await child.isChecked(),false)
-              if (scenario.mobile) {
-                await child.click()
-                await household.getByLabel('Your password',{exact:true}).fill('fixture-password')
-                await household.getByRole('button',{name:'Confirm',exact:true}).click()
-                await household.getByRole('status').filter({hasText:'Saved.'}).waitFor()
-                assert.equal(await child.isChecked(),true)
-                await child.click()
-                await household.getByLabel('Your password',{exact:true}).fill('fixture-password')
-                await household.getByRole('button',{name:'Confirm',exact:true}).click()
-                await household.getByRole('status').filter({hasText:'Saved.'}).waitFor()
-                assert.equal(await child.isChecked(),false)
-              }
+              await child.getByRole('button',{name:'Save permission',exact:true}).waitFor()
+              const adult=household.getByRole('region',{name:'Account settings for Fixture Adult'})
+              assert.equal(await adult.getByRole('button',{name:'Save permission',exact:true}).count(),0)
+              assert.ok(ownerRequests.includes('/api/households/member-access'))
               await household.getByRole('button',{name:'Back to Settings'}).click()
               await settings.getByRole('button',{name:'Close settings',exact:true}).click()
               if (scenario.mobile) {
@@ -353,27 +356,9 @@ test('profile lifecycle in the real React picker', {timeout: 120000}, async t =>
               }
               await page.getByRole('heading',{name:'Lists',exact:true}).waitFor()
               assert.equal(await page.locator('.child-list-access').count(),0,'Lists must not contain child permission settings')
-              if (scenario.mobile) {
-                await page.getByRole('button',{name:/Open page menu/}).tap()
-                await page.getByRole('dialog',{name:'Choose a page'}).getByRole('button',{name:'Settings',exact:true}).tap()
-              } else {
-                await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Settings',exact:true}).click()
-              }
-              await settings.getByRole('button',{name:'Sign out',exact:true}).waitFor()
+              assert.deepEqual(requests,[])
             }
-            assert.deepEqual(ownerRequests,[],scenario.label + ': no Owner member administration requests')
-            assert.deepEqual(childRequests,scenario.role==='child' ? [] : scenario.mobile ? [
-              'GET',{childId:2,enabled:true,password:'fixture-password'},{childId:2,enabled:false,password:'fixture-password'}
-            ] : ['GET'],scenario.label + ': scoped child permission requests')
-            await settings.getByRole('button',{name:'Sign out',exact:true}).click()
-            if (scenario.label === 'mobile read-only Child') {
-              await settings.getByRole('alert').filter({hasText:'Could not sign out'}).waitFor()
-              assert.equal(new URL(page.url()).pathname,'/__personal_settings_fixture')
-              await settings.getByRole('button',{name:'Sign out',exact:true}).click()
-            }
-            await page.waitForURL(origin + '/login')
-            assert.deepEqual(requests,scenario.label === 'mobile read-only Child' ? ['POST','POST'] : ['POST'])
-            t.diagnostic(scenario.label + ': Settings and sign-out PASS')
+            t.diagnostic(scenario.label + ': Settings navigation and role checks PASS')
           } finally { await context.close() }
         }
       } finally { await mobileBrowser.close() }
