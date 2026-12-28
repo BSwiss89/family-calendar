@@ -288,17 +288,17 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
         onChange={e=>editor.mode==='create'?patchDraft({title:e.target.value}):setEditor({...editor,title:e.target.value})}/></label>
       {d&&<>
         <div className="family-chore-form-grid">
-          <label>Type<select value={d.kind} onChange={e=>{
+          <label>Type<select aria-label="Type" value={d.kind} onChange={e=>{
             const kind=e.target.value as Kind
             patchDraft(kind==='routine'?{kind,repeat:'daily',weekdays:[],dueTime:''}:{kind,repeat:'once',weekdays:[]})
           }}><option value="chore">Chore</option><option value="routine">Routine</option></select></label>
-          <label>Repeat<select value={d.repeat} onChange={e=>patchDraft({repeat:e.target.value as Repeat,weekdays:[]})}>
+          <label>Repeat<select aria-label="Repeat" value={d.repeat} onChange={e=>patchDraft({repeat:e.target.value as Repeat,weekdays:[]})}>
             {d.kind==='chore'&&<option value="once">One time</option>}<option value="daily">Daily</option>
             <option value="weekly">Weekly</option>{d.kind==='chore'&&<option value="monthly">Monthly</option>}
           </select></label>
           <label>Start date<input type="date" required value={d.startDate} onChange={e=>patchDraft({startDate:e.target.value})}/></label>
           {d.repeat!=='once'&&<label>End date (optional)<input type="date" min={d.startDate} value={d.endDate} onChange={e=>patchDraft({endDate:e.target.value})}/></label>}
-          {d.kind==='routine'?<label>Time of day<select value={d.routineSlot} onChange={e=>patchDraft({routineSlot:e.target.value as Slot})}>
+          {d.kind==='routine'?<label>Time of day<select aria-label="Time of day" value={d.routineSlot} onChange={e=>patchDraft({routineSlot:e.target.value as Slot})}>
             <option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="evening">Evening</option>
           </select></label>:<label>Due time (optional)<input type="time" value={d.dueTime} onChange={e=>patchDraft({dueTime:e.target.value})}/></label>}
         </div>
