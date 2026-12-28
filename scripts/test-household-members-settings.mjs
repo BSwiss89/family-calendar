@@ -10,7 +10,7 @@ const app = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url
 
 test('Household & Members remains a Settings destination via mobile Quick Add', () => {
   assert.match(app, /import HouseholdMembersSettings from '\.\/HouseholdMembersSettings'/)
-  assert.match(app, /page === 'householdMembers' && <HouseholdMembersSettings/)
+  assert.match(app, /page === 'householdMembers' && !accountOnlySettings && <HouseholdMembersSettings/)
   assert.match(app, /quick-add-option quick-add-settings-option/)
   assert.doesNotMatch(app, /className="home-mobile-settings-button"/)
   assert.match(app, /mobile-settings-panel/)
@@ -61,4 +61,11 @@ test('connected families are read-only and distinct from household member invite
   assert.match(source, /family\.displayName/)
   assert.match(source, /an invitation to join your household is different/i)
   assert.doesNotMatch(source, /api\/households\/connections\/create/)
+})
+
+
+test('delegated Child list permission belongs in Household & Members, not Lists', () => {
+  assert.match(app, /canManageChildListAddition=\{personalAdult && can\('lists.view'\)\}/)
+  assert.doesNotMatch(app, /<ChildListAccess\s*\//)
+  assert.match(source, /canManageChildListAddition && <div className="household-settings-card">\s*<h2>Child permissions<\/h2>\s*<ChildListAccess\s*\/>/)
 })

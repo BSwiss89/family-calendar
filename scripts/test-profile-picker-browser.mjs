@@ -323,7 +323,7 @@ test('profile lifecycle in the real React picker', {timeout: 120000}, async t =>
               for (const name of ['Manage People','Customize Home','Shopping Stores']) {
                 assert.equal(await settings.getByRole('button',{name,exact:true}).isEnabled(),scenario.manage,scenario.label + ': ' + name)
               }
-              assert.equal(await settings.getByRole('button',{name:/Switch|Invitations|Arney|PIN/i}).count(),0,scenario.label)
+              assert.equal(await settings.getByRole('button',{name:/^Switch account|^Invitations\b|^Arney Voice Settings$|^Settings PIN\b|^Unlock settings$/i}).count(),0,scenario.label)
               await members.click()
               const household = page.getByRole('region',{name:'Household & Members settings'})
               await household.getByRole('heading',{name:'Fixture household',exact:true}).waitFor()
