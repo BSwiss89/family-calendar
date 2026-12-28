@@ -61,9 +61,12 @@ const account = {memberType:role, allowedActions, username:'fixturemember', disp
   linkedPersonName:'Fixture Member', linkedPersonId:1, accountKey:'family-calendar.profile.v1.fixture.member'};
 // The unrelated What's New notice is already acknowledged on this fixture device.
 acknowledgeRelease(localStorage, releaseAcknowledgementKey(account.accountKey, account.linkedPersonId));
-createRoot(document.getElementById('root')).render(React.createElement(App, {
-  personalAccount:account, protectOwnerSettings:role!=='child',
+const root=createRoot(document.getElementById('root'));
+const renderAccount=actions=>root.render(React.createElement(App, {
+  personalAccount:{...account,allowedActions:actions}, protectOwnerSettings:role!=='child',
 }));
+window.setFixtureActions=renderAccount;
+renderAccount(allowedActions);
 </script></body></html>`
 
 test('profile lifecycle in the real React picker', {timeout: 120000}, async t => {
@@ -309,13 +312,29 @@ test('profile lifecycle in the real React picker', {timeout: 120000}, async t =>
               await menu.waitFor()
               assert.equal(await menu.getByRole('button',{name:'Settings',exact:true}).count(),0,scenario.label)
               await menu.getByRole('button',{name:'Home',exact:true}).tap()
-              if (scenario.add || scenario.role!=='child') {
-                await page.getByRole('button',{name:/Tap for Quick Add/}).tap()
-                await page.getByRole('dialog',{name:'Quick Add actions'}).getByRole('button',{name:/Settings/}).tap()
-              } else {
-                assert.equal(await page.getByRole('button',{name:/Tap for Quick Add/}).count(),0,scenario.label)
-                await page.locator('button.mobile-capture-button[aria-label="Settings"]').tap()
+              const plus=page.getByRole('button',{name:/Tap for Quick Add/})
+              assert.equal((await plus.textContent()).trim(),'+',scenario.label)
+              await plus.tap()
+              const quickAdd=page.getByRole('dialog',{name:'Quick Add actions'})
+              await quickAdd.waitFor()
+              const options=quickAdd.locator('.quick-add-option strong')
+              const expected=scenario.role==='child' ? (scenario.add?['Add List Item','Settings']:['Settings'])
+                : ['Add Event','Create List','Add List Item','Add Recipe','Analyze Photo','Take Photo','Settings','Ask Arney']
+              assert.deepEqual(await options.allTextContents(),expected,scenario.label)
+              // Simulate the verified identity prop refreshing after a grant/revoke:
+              // the same blue + and open sheet must reflect the latest actions.
+              if(scenario.label==='mobile read-only Child'){
+                const reads=['calendar.view','recipes.view','lists.view']
+                async function updateActions(actions,labels){
+                  await page.evaluate(value=>window.setFixtureActions(value),actions)
+                  await page.waitForFunction(expected=>JSON.stringify([...document.querySelectorAll('.quick-add-actions-sheet .quick-add-option strong')].map(node=>node.textContent))===JSON.stringify(expected),labels)
+                  assert.equal((await plus.textContent()).trim(),'+')
+                }
+                await updateActions([...reads,'lists.addItems'],['Add List Item','Settings'])
+                await updateActions([...reads,'events.create','lists.edit','recipes.edit'],['Add Event','Create List','Add List Item','Add Recipe','Settings'])
+                await updateActions(reads,['Settings'])
               }
+              await quickAdd.getByRole('button',{name:/Settings/}).tap()
             } else {
               await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Settings',exact:true}).click()
             }

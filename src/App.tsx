@@ -14452,12 +14452,10 @@ return (
     </span>
   </div>
 
-  {!canAdd && personalAccount && <button type="button" className="mobile-capture-button" aria-label="Settings" onClick={()=>{setMobileNavMenuOpen(false);setQuickAddOpen(false);setMobileSettingsOpen(true)}}><span aria-hidden="true">⚙</span></button>}
-  {canAdd && <button
+  <button
   type="button"
   className={`mobile-capture-button ${arneyPlusListening ? 'arney-plus-listening' : ''}`}
-  disabled={!canAdd}
-  aria-label="Tap for Quick Add; hold to talk to Arney"
+  aria-label={personalMember ? "Tap for Quick Add" : "Tap for Quick Add; hold to talk to Arney"}
   aria-pressed={arneyPlusListening}
   style={{ touchAction: 'none' }}
   onPointerDown={personalMember ? undefined : startCalendarAddHold}
@@ -14476,7 +14474,7 @@ return (
   }}
 >
   {arneyPlusListening ? '🎙' : '+'}
-</button>}
+</button>
 </div>
 
 {aiCommandOpen &&
@@ -15046,7 +15044,7 @@ return (
   )}
 
 
-{quickAddOpen && canAdd &&
+{quickAddOpen &&
   createPortal(
     <div
       className="quick-add-overlay"
@@ -15065,9 +15063,9 @@ return (
       >
         <div className="quick-add-header">
           <div>
-            <span className="quick-add-eyebrow">
+            {canAdd && <span className="quick-add-eyebrow">
               Add something
-            </span>
+            </span>}
 
             <h2>Quick Add</h2>
           </div>
