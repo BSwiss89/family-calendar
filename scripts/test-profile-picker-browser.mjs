@@ -276,8 +276,11 @@ test('profile lifecycle in the real React picker', {timeout: 120000}, async t =>
               if (url.pathname === '/api/households')
                 return send({households:[{householdId:'fixture-home',displayName:'Fixture household',role:scenario.role==='owner'?'owner':'member'}],selectedHouseholdId:'fixture-home'})
               if (url.pathname === '/api/shared-events/recipients') return send({recipients:[]})
-              if (url.pathname === '/api/households/settings-pin') return send({pinEnabled:false})
-              if (url.pathname === '/api/households/settings-unlock') return send({token,idleMinutes:30})
+              if (url.pathname === '/api/households/settings-pin') return send({pinEnabled:scenario.role==='adult'})
+              if (url.pathname === '/api/households/settings-unlock') {
+                if(scenario.role==='adult'&&route.request().postDataJSON().pin!=='0123')return send({error:'Wrong PIN'},403)
+                return send({token,idleMinutes:30})
+              }
               if (url.pathname === '/api/households/settings-lock') return send({ok:true})
               if (url.pathname === '/api/households/child-list-addition') throw new Error('Old list permission interface must not be called')
               if (/^\/api\/households\/(members|member-invitations|member-access|people)(?:\/|$)/.test(url.pathname)) {
@@ -331,8 +334,11 @@ test('profile lifecycle in the real React picker', {timeout: 120000}, async t =>
               await page.waitForURL(origin + '/login')
               assert.deepEqual(requests,scenario.label === 'mobile read-only Child' ? ['POST','POST'] : ['POST'])
             } else {
-              await settings.getByRole('button',{name:'Open Settings',exact:true}).click()
-              for (const name of ['Switch account · @fixturemember','Settings PIN · Off','Household & Members','Invitations','Arney Voice Settings','Manage People','Customize Home','Shopping Stores']) {
+              if (scenario.role==='adult') {
+                await settings.getByLabel('Settings PIN',{exact:true}).fill('0123')
+                await settings.getByRole('button',{name:'Unlock settings',exact:true}).click()
+              }
+              for (const name of ['Switch account · @fixturemember',scenario.role==='adult'?'Settings PIN · On':'Settings PIN · Off','Household & Members','Invitations','Arney Voice Settings','Manage People','Customize Home','Shopping Stores']) {
                 const button=settings.getByRole('button',{name,exact:true})
                 await button.waitFor()
                 assert.equal(await button.isEnabled(),true,scenario.label + ': ' + name)
