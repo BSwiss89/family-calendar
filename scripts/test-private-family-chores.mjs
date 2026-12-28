@@ -1,0 +1,259 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
+import {
+  createFamilyMemberAccessTables, setFamilyMemberType,
+  setFamilyMemberPermission, setFamilyMemberPersonLink,
+} from '../Server/family-member-access.mjs'
+import { registerHousehold, grantHouseholdMembership } from '../Server/household-memberships.mjs'
+import {
+  createFamilyChoreTables, createVerifiedFamilyChores, listVerifiedFamilyChores,
+  completeVerifiedFamilyChore, reopenVerifiedFamilyChore, stopVerifiedFamilyChore,
+} from '../Server/private-family-chores.mjs'
+import { requiredFamilyMemberActions } from '../Server/family-member-route-enforcement.mjs'
+
+function fixture(t) {
+  const identity = new DatabaseSync(':memory:')
+  const familyA = new DatabaseSync(':memory:')
+  const familyB = new DatabaseSync(':memory:')
+  t.after(() => { familyB.close(); familyA.close(); identity.close() })
+  createFamilyMemberAccessTables(identity)
+  const seedUser = identity.prepare(
+    'INSERT INTO family_users(username,display_name,password_hash) VALUES (?,?,?)'
+  )
+  const add = name => Number(seedUser.run(name, name, 'not-a-real-login').lastInsertRowid)
+  const ownerA = add('owner-a')
+  const adultA = add('adult-a')
+  const childA = add('child-a')
+  const ownerB = add('owner-b')
+  const childB = add('child-b')
+  const outsider = add('outsider')
+  registerHousehold(identity, { householdId: 'family-a', displayName: 'Family A' })
+  registerHousehold(identity, { householdId: 'family-b', displayName: 'Family B' })
+  for (const [user, home, role] of [
+    [ownerA, 'family-a', 'owner'], [adultA, 'family-a', 'member'],
+    [childA, 'family-a', 'member'], [ownerB, 'family-b', 'owner'],
+    [childB, 'family-b', 'member'],
+  ]) grantHouseholdMembership(identity, {
+    serverVerifiedUserId: user, householdId: home, role,
+  })
+  for (const [owner, user, home, type] of [
+    [ownerA, adultA, 'family-a', 'adult'],
+    [ownerA, childA, 'family-a', 'child'],
+    [ownerB, childB, 'family-b', 'child'],
+  ]) setFamilyMemberType(identity, {
+    householdId: home, serverVerifiedOwnerUserId: owner,
+    targetUserId: user, memberType: type,
+  })
+  familyA.exec([
+    'CREATE TABLE people(id INTEGER PRIMARY KEY,name TEXT NOT NULL);',
+    "INSERT INTO people VALUES(11,'A Owner'),(12,'A Child'),(13,'A Adult');",
+  ].join(' '))
+  familyB.exec([
+    'CREATE TABLE people(id INTEGER PRIMARY KEY,name TEXT NOT NULL);',
+    "INSERT INTO people VALUES(11,'B Owner'),(12,'B Child');",
+  ].join(' '))
+  // The owner must link to an EXISTING Person from their own verified house.
+  for (const [db, home, owner, user, personId] of [
+    [familyA, 'family-a', ownerA, ownerA, 11],
+    [familyA, 'family-a', ownerA, adultA, 13],
+    [familyA, 'family-a', ownerA, childA, 12],
+    [familyB, 'family-b', ownerB, ownerB, 11],
+    [familyB, 'family-b', ownerB, childB, 12],
+  ]) setFamilyMemberPersonLink(identity, {
+    householdId: home, serverVerifiedOwnerUserId: owner,
+    targetUserId: user, personId, householdDatabase: db,
+  })
+  const a = userId => ({
+    identityDatabase: identity, householdDatabase: familyA,
+    householdId: 'family-a', serverVerifiedUserId: userId, adultCoAdmin:true, serverLocalDate:'2026-12-27',
+  })
+  const b = userId => ({
+    identityDatabase: identity, householdDatabase: familyB,
+    householdId: 'family-b', serverVerifiedUserId: userId, adultCoAdmin:true, serverLocalDate:'2026-12-27',
+  })
+  return { identity, familyA, familyB, ownerA, adultA, childA,
+    ownerB, childB, outsider, a, b }
+}
+
+
+function install(x) {
+  createFamilyChoreTables(x.familyA,'family-a')
+  createFamilyChoreTables(x.familyB,'family-b')
+}
+const daily = {
+  title:'Feed the pets',assignedPersonIds:[12],startDate:'2026-12-24',repeat:'daily',
+}
+const today = '2026-12-27'
+const day = date => ({startDate:date,endDate:date})
+const grant = (x,action,enabled) => setFamilyMemberPermission(x.identity,{
+  householdId:'family-a',serverVerifiedOwnerUserId:x.ownerA,targetUserId:x.childA,action,enabled,
+})
+const count = (db,table) => db.prepare('SELECT count(*) AS n FROM '+table).get().n
+
+test('explicit additive calendar schema remains off until called and is scoped to one household',t=>{
+  const x=fixture(t)
+  const has=db=>db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE 'family_chore_%'").get().n
+  assert.equal(has(x.familyA),0)
+  assert.equal(has(x.identity),0)
+  createFamilyChoreTables(x.familyA,'family-a')
+  createFamilyChoreTables(x.familyA,'family-a')
+  assert.ok(has(x.familyA)>0)
+  assert.equal(has(x.familyB),0)
+  assert.equal(has(x.identity),0)
+  assert.throws(()=>createFamilyChoreTables(x.identity,'family-a'),/calendar database/)
+  assert.throws(()=>createFamilyChoreTables(x.familyA,'family-b'),/binding mismatch/)
+  assert.equal(x.familyA.prepare('SELECT household_id FROM family_chore_scope').get().household_id,'family-a')
+  assert.equal(requiredFamilyMemberActions('POST','/api/tasks/1/complete'),null)
+  assert.equal(requiredFamilyMemberActions('GET','/api/family-chores'),null)
+})
+
+test('Owner and Adult can assign separate daily chores to several profiles; Child sees only own',t=>{
+  const x=fixture(t);install(x)
+  // Adult overrides from the former restricted model cannot reduce their
+  // reviewed co-administrator authority.
+  setFamilyMemberPermission(x.identity,{householdId:'family-a',serverVerifiedOwnerUserId:x.ownerA,
+    targetUserId:x.adultA,action:'tasks.manage',enabled:false})
+  const created=createVerifiedFamilyChores(x.a(x.adultA),{...daily,assignedPersonIds:[11,12,13]})
+  assert.deepEqual(created.map(s=>s.assignedPersonId),[11,12,13])
+  assert.equal(listVerifiedFamilyChores(x.a(x.ownerA),day(today)).length,3)
+  assert.equal(listVerifiedFamilyChores(x.a(x.adultA),day(today)).length,3)
+  const childRows=listVerifiedFamilyChores(x.a(x.childA),day(today))
+  assert.equal(childRows.length,1)
+  assert.equal(childRows[0].assignedPersonId,12)
+  assert.equal(childRows[0].title,'Feed the pets')
+  assert.equal(childRows[0].canComplete,true)
+  assert.equal(listVerifiedFamilyChores(x.a(x.ownerA),day(today)).find(r=>r.assignedPersonId===12).canComplete,false)
+  assert.throws(()=>createVerifiedFamilyChores(x.a(x.childA),daily),/cannot perform/)
+})
+
+test('completion belongs to individual occurrence and verified linked account; retries idempotent',t=>{
+  const x=fixture(t);install(x)
+  const [child,adult]=createVerifiedFamilyChores(x.a(x.ownerA),{...daily,assignedPersonIds:[12,13]})
+  const occurrence={seriesId:child.seriesId,date:today}
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.ownerA),occurrence),/cannot perform/)
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.adultA),occurrence),/cannot perform/)
+  assert.throws(()=>completeVerifiedFamilyChore({...x.a(x.childA),selectedPersonId:13,actor:'owner'},
+    {seriesId:adult.seriesId,date:today}),/cannot perform/)
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),{...occurrence,assignedPersonId:13}),/Unexpected/)
+  assert.equal(completeVerifiedFamilyChore(x.a(x.childA),occurrence).alreadyCompleted,false)
+  assert.equal(completeVerifiedFamilyChore(x.a(x.childA),occurrence).alreadyCompleted,true)
+  assert.equal(count(x.familyA,'family_chore_completion'),1)
+  assert.equal(count(x.familyA,'family_chore_audit'),1)
+  assert.equal(x.familyA.prepare('SELECT completed_by_user_id FROM family_chore_completion').get().completed_by_user_id,x.childA)
+  assert.equal(x.familyA.prepare('SELECT completed_by_person_id FROM family_chore_completion').get().completed_by_person_id,12)
+  const rows=listVerifiedFamilyChores(x.a(x.ownerA),{startDate:'2026-12-26',endDate:'2026-12-28'})
+  assert.equal(rows.length,6)
+  assert.equal(rows.filter(r=>r.completedAt!==null).length,1)
+  assert.ok(rows.find(r=>r.seriesId===child.seriesId&&r.date===today).completedAt)
+  assert.equal(rows.find(r=>r.seriesId===child.seriesId&&r.date==='2026-12-28').completedAt,null)
+  assert.equal(rows.find(r=>r.seriesId===adult.seriesId&&r.date===today).completedAt,null)
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),{seriesId:child.seriesId,date:'2026-12-28'}),/Future/)
+  assert.throws(()=>reopenVerifiedFamilyChore(x.a(x.childA),occurrence),/cannot perform/)
+  assert.equal(reopenVerifiedFamilyChore(x.a(x.adultA),occurrence).reopened,true)
+  assert.equal(reopenVerifiedFamilyChore(x.a(x.ownerA),occurrence).reopened,false)
+  assert.equal(count(x.familyA,'family_chore_completion'),0)
+  assert.deepEqual(x.familyA.prepare('SELECT action,by_user_id AS user FROM family_chore_audit ORDER BY id').all().map(r=>[r.action,r.user]),[['complete',x.childA],['reopen',x.adultA]])
+})
+
+test('one-off, daily, chosen weekly days, monthly, and morning routine date rules',t=>{
+  const x=fixture(t);install(x)
+  const create=(title,data)=>createVerifiedFamilyChores(x.a(x.ownerA),{...daily,title,...data})[0].seriesId
+  const dailyId=create('Daily',{startDate:'2026-12-25',endDate:'2026-12-28'})
+  const once=create('Once',{repeat:'once',startDate:'2026-12-26',dueTime:'18:30'})
+  const weekly=create('Weekly',{repeat:'weekly',startDate:'2026-12-24',weekdays:[1,5]})
+  const anchored=create('Anchor',{repeat:'weekly',startDate:'2026-12-24'})
+  const monthly=create('Monthly',{repeat:'monthly',startDate:'2026-01-31'})
+  const routine=create('Morning routine',{kind:'routine',repeat:'daily',routineSlot:'morning',startDate:today})
+  const days=(id,startDate,endDate)=>listVerifiedFamilyChores(x.a(x.ownerA),{startDate,endDate}).filter(r=>r.seriesId===id).map(r=>r.date)
+  assert.deepEqual(days(dailyId,'2026-12-24','2026-12-30'),['2026-12-25','2026-12-26','2026-12-27','2026-12-28'])
+  assert.deepEqual(days(once,'2026-12-24','2026-12-30'),['2026-12-26'])
+  assert.deepEqual(days(weekly,'2026-12-24','2026-12-30'),['2026-12-25','2026-12-28'])
+  assert.deepEqual(days(anchored,'2026-12-24','2026-12-30'),['2026-12-24'])
+  assert.deepEqual(days(monthly,'2026-02-24','2026-02-28'),[])
+  assert.deepEqual(days(monthly,'2026-03-28','2026-04-03'),['2026-03-31'])
+  assert.deepEqual(days(routine,'2026-12-24','2026-12-30'),['2026-12-27','2026-12-28','2026-12-29','2026-12-30'])
+  const row=listVerifiedFamilyChores(x.a(x.childA),day('2026-12-26')).find(r=>r.seriesId===once)
+  assert.equal(row.dueTime,'18:30')
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),{seriesId:weekly,date:today}),/unavailable/)
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),{seriesId:once,date:today}),/unavailable/)
+  const leap=create('February',{repeat:'monthly',startDate:'2024-02-29'})
+  assert.deepEqual(days(leap,'2024-02-25','2024-03-02'),['2024-02-29'])
+  assert.deepEqual(days(leap,'2025-02-25','2025-03-02'),[])
+})
+
+test('stop upcoming recurrence without deleting prior completion or audit',t=>{
+  const x=fixture(t);install(x)
+  const [{seriesId}]=createVerifiedFamilyChores(x.a(x.ownerA),daily)
+  completeVerifiedFamilyChore(x.a(x.childA),{seriesId,date:today})
+  assert.throws(()=>stopVerifiedFamilyChore(x.a(x.childA),{seriesId,fromDate:'2026-12-28'}),/cannot perform/)
+  assert.throws(()=>stopVerifiedFamilyChore(x.a(x.ownerA),{seriesId,fromDate:today}),/after today/)
+  assert.equal(stopVerifiedFamilyChore(x.a(x.adultA),{seriesId,fromDate:'2026-12-28'}).stopped,true)
+  assert.equal(stopVerifiedFamilyChore(x.a(x.ownerA),{seriesId,fromDate:'2026-12-30'}).stopped,false)
+  assert.ok(listVerifiedFamilyChores(x.a(x.childA),day(today))[0].completedAt)
+  assert.deepEqual(listVerifiedFamilyChores(x.a(x.childA),day('2026-12-28')),[])
+  assert.equal(count(x.familyA,'family_chore_series'),1)
+  assert.equal(count(x.familyA,'family_chore_audit'),2)
+})
+
+test('same IDs in two households cannot read, complete or write across storage binding',t=>{
+  const x=fixture(t);install(x)
+  const a=createVerifiedFamilyChores(x.a(x.ownerA),{...daily,title:'A only'})[0]
+  const b=createVerifiedFamilyChores(x.b(x.ownerB),{...daily,title:'B only'})[0]
+  assert.equal(a.seriesId,b.seriesId)
+  assert.equal(a.assignedPersonId,b.assignedPersonId)
+  assert.equal(listVerifiedFamilyChores(x.a(x.childA),day(today))[0].title,'A only')
+  assert.equal(listVerifiedFamilyChores(x.b(x.childB),day(today))[0].title,'B only')
+  assert.throws(()=>listVerifiedFamilyChores(x.a(x.childB),day(today)),/Active household/)
+  assert.throws(()=>completeVerifiedFamilyChore({...x.b(x.childB),householdDatabase:x.familyA},{seriesId:a.seriesId,date:today}),/binding mismatch/)
+  assert.throws(()=>createVerifiedFamilyChores({...x.b(x.ownerB),householdDatabase:x.familyA},daily),/binding mismatch/)
+  assert.equal(count(x.familyA,'family_chore_series'),1)
+  completeVerifiedFamilyChore(x.b(x.childB),{seriesId:b.seriesId,date:today})
+  assert.equal(count(x.familyA,'family_chore_completion'),0)
+  assert.equal(count(x.familyB,'family_chore_completion'),1)
+})
+
+test('revocation of completion or viewing, stale membership, deleted or unlinked Person fails closed',t=>{
+  const x=fixture(t);install(x)
+  const [{seriesId}]=createVerifiedFamilyChores(x.a(x.ownerA),daily)
+  const occurrence={seriesId,date:today}
+  grant(x,'tasks.completeAssigned',false)
+  assert.equal(listVerifiedFamilyChores(x.a(x.childA),day(today))[0].canComplete,false)
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),occurrence),/cannot perform/)
+  grant(x,'tasks.completeAssigned',true)
+  grant(x,'tasks.view',false)
+  assert.throws(()=>listVerifiedFamilyChores(x.a(x.childA),day(today)),/cannot perform/)
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),occurrence),/cannot perform/)
+  grant(x,'tasks.view',true)
+  x.identity.prepare('UPDATE household_memberships SET disabled=1 WHERE user_id=?').run(x.childA)
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),occurrence),/Active household/)
+  x.identity.prepare('UPDATE household_memberships SET disabled=0 WHERE user_id=?').run(x.childA)
+  setFamilyMemberPersonLink(x.identity,{householdId:'family-a',serverVerifiedOwnerUserId:x.ownerA,
+    targetUserId:x.childA,personId:null,householdDatabase:x.familyA})
+  assert.deepEqual(listVerifiedFamilyChores(x.a(x.childA),day(today)),[])
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),occurrence),/cannot perform/)
+  setFamilyMemberPersonLink(x.identity,{householdId:'family-a',serverVerifiedOwnerUserId:x.ownerA,
+    targetUserId:x.childA,personId:12,householdDatabase:x.familyA})
+  x.familyA.prepare('DELETE FROM people WHERE id=12').run()
+  assert.deepEqual(listVerifiedFamilyChores(x.a(x.childA),day(today)),[])
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),occurrence),/unavailable/)
+  assert.equal(count(x.familyA,'family_chore_completion'),0)
+})
+
+test('malformed input, duplicate or missing person, spoofed actor and excessive range leave no partial writes',t=>{
+  const x=fixture(t);install(x)
+  for (const item of [{title:''},{title:'a'.repeat(201)},{notes:'x'.repeat(1001)},{assignedPersonIds:[12,12]},
+    {assignedPersonIds:[12,999]},{assignedPersonIds:[0]},{startDate:'2026-02-29'},
+    {startDate:'2026-13-01'},{startDate:'2026-12-25',endDate:'2026-12-24'},
+    {repeat:'yearly'},{repeat:'weekly',weekdays:[7]},{repeat:'weekly',weekdays:[1,1]},
+    {weekdays:[1]},{kind:'routine',repeat:'once',routineSlot:'morning'},{kind:'routine',routineSlot:null},
+    {dueTime:'24:00'},{actor:'owner'},{householdId:'family-b'}]) {
+    assert.throws(()=>createVerifiedFamilyChores(x.a(x.ownerA),{...daily,...item}))
+    assert.equal(count(x.familyA,'family_chore_series'),0)
+  }
+  assert.throws(()=>createVerifiedFamilyChores(x.a(x.outsider),daily),/Active household/)
+  assert.throws(()=>listVerifiedFamilyChores(x.a(x.ownerA),{startDate:'2026-12-20',endDate:'2026-12-27'}),/seven-day/)
+  assert.throws(()=>listVerifiedFamilyChores(x.a(x.ownerA),{startDate:today,endDate:'2026-12-26'}),/seven-day/)
+  assert.throws(()=>listVerifiedFamilyChores(x.a(x.ownerA),{...day(today),personId:12}),/Unexpected/)
+  assert.equal(count(x.familyA,'family_chore_audit'),0)
+})
