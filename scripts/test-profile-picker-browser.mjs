@@ -55,9 +55,11 @@ import '/src/index.css';
 const params = new URLSearchParams(location.search);
 const role = params.get('role') || 'child';
 const allowedActions = ['calendar.view','recipes.view','lists.view'];
+const choresEnabled=params.get('chores')==='1';
+if(choresEnabled)allowedActions.push('tasks.view','tasks.completeAssigned');
 if (params.get('add') === '1') allowedActions.push('lists.addItems');
 if (params.get('manage') === '1') allowedActions.push('settings.manage');
-const account = {memberType:role, allowedActions, username:'fixturemember', displayName:'Fixture Member',
+const account = {memberType:role, choresEnabled, allowedActions, username:'fixturemember', displayName:'Fixture Member',
   linkedPersonName:'Fixture Member', linkedPersonId:1, accountKey:'family-calendar.profile.v1.fixture.member'};
 // The unrelated What's New notice is already acknowledged on this fixture device.
 acknowledgeRelease(localStorage, releaseAcknowledgementKey(account.accountKey, account.linkedPersonId));
@@ -69,7 +71,7 @@ window.setFixtureActions=renderAccount;
 renderAccount(allowedActions);
 </script></body></html>`
 
-test('profile lifecycle in the real React picker', {timeout: 120000}, async t => {
+test('profile lifecycle in the real React picker', {timeout: 210000}, async t => {
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
     server: {host: '127.0.0.1', port: 0},
@@ -387,6 +389,108 @@ test('profile lifecycle in the real React picker', {timeout: 120000}, async t =>
           } finally { await context.close() }
         }
       } finally { await mobileBrowser.close() }
+    })
+
+    await t.test('Chore navigation, creation, independent completion and live Child grant changes', async () => {
+      const mobileBrowser=await webkit.launch({headless:true})
+      const today='2026-12-27',tomorrow='2026-12-28'
+      const people=[{id:1,name:'Fixture Member',color:'#4e72a2'},{id:2,name:'Fixture Sibling',color:'#5b9b79'}]
+      const row=(id,person,day,completedAt=null)=>({seriesId:id,assignedPersonId:person.id,assignedName:person.name,
+        assignedRetired:0,title:'Feed pets',notes:'One scoop',kind:'chore',startDate:today,endDate:null,repeat:'daily',
+        weekdaysMask:0,dueTime:'08:00',routineSlot:null,stoppedFrom:null,date:day,completedAt,canComplete:person.id===1})
+      try{for(const scenario of [
+        {role:'owner',driver:mobileBrowser,mobile:true},
+        {role:'child',driver:mobileBrowser,mobile:true},
+        {role:'adult',driver:browser,mobile:false},
+      ]){
+        const ctx=await scenario.driver.newContext(scenario.mobile?{viewport:{width:390,height:844},isMobile:true,hasTouch:true}:{viewport:{width:1280,height:900}})
+        try{
+          const page=await ctx.newPage();page.setDefaultTimeout(15000)
+          const manager=scenario.role!=='child'
+          let completed=null,created=false
+          const posts=[]
+          await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort())
+          await page.route(origin+'/api/**',route=>{
+            const url=new URL(route.request().url()),method=route.request().method()
+            const send=(json,status=200)=>route.fulfill({json,status})
+            if(url.pathname==='/api/auth/status')return send({enabled:true,authenticated:true,username:'fixturemember',personalProfileLocked:true})
+            if(url.pathname==='/api/households')return send({households:[{householdId:'fixture-home',displayName:'Fixture Household',role:manager?'owner':'member'}],selectedHouseholdId:'fixture-home'})
+            if(url.pathname==='/api/households/settings-pin')return send({pinEnabled:false})
+            if(url.pathname==='/api/households/settings-lock')return send({ok:true})
+            if(url.pathname==='/api/people')return send(people.map(p=>({...p,image:null})))
+            if(url.pathname==='/api/family-chores'&&method==='GET'){
+              const startDate=url.searchParams.get('startDate')||today,endDate=url.searchParams.get('endDate')||today
+              const rows=[row(1,people[0],today,completed),row(2,people[1],today),row(1,people[0],tomorrow)]
+              if(created)rows.push({...row(3,people[0],today),title:'Wash dishes',notes:'',dueTime:null})
+              return send({today,range:{startDate,endDate},canManage:manager,people:manager?people:[people[0]],
+                rows:rows.filter(r=>r.date>=startDate&&r.date<=endDate&&(manager||r.assignedPersonId===1))})
+            }
+            if(url.pathname.startsWith('/api/family-chores')&&method==='POST'){
+              const payload=route.request().postDataJSON()
+              posts.push({path:url.pathname,payload})
+              if(url.pathname==='/api/family-chores'&&manager){
+                assert.equal(payload.title,'Wash dishes');assert.equal(payload.repeat,'daily');assert.deepEqual(payload.assignedPersonIds,[1])
+                created=true;return send({created:[{seriesId:3,assignedPersonId:1}]},201)
+              }
+              if(url.pathname==='/api/family-chores/complete'){
+                assert.deepEqual(payload,{seriesId:1,date:today})
+                completed=12345;return send({completed:true})
+              }
+              if(url.pathname==='/api/family-chores/reopen'&&manager){
+                completed=null;return send({reopened:true})
+              }
+              return send({error:'Denied'},403)
+            }
+            if(['/api/events','/api/lists','/api/shopping-stores','/api/recipes','/api/meal-plans','/api/meal-plan-items'].includes(url.pathname))return send([])
+            return send({error:'Not available'},404)
+          })
+          await page.goto(origin+'/__personal_settings_fixture?role='+scenario.role+'&chores=1')
+          await page.getByRole('heading',{name:'Home',exact:true}).waitFor()
+          if(scenario.mobile){
+            const plus=page.getByRole('button',{name:/Tap for Quick Add/})
+            assert.equal((await plus.textContent()).trim(),'+')
+            await plus.tap()
+            const quick=page.getByRole('dialog',{name:'Quick Add actions'})
+            await quick.waitFor()
+            assert.equal(await quick.getByRole('button',{name:/Add Chore/}).count(),manager?1:0)
+            if(manager)await quick.getByRole('button',{name:/Add Chore/}).tap()
+            else{
+              // Dismiss outside the sheet, then use the existing page selector.
+              await page.locator('.quick-add-overlay').tap({position:{x:8,y:8}})
+              await page.getByRole('button',{name:/Open page menu/}).tap()
+              await page.getByRole('dialog',{name:'Choose a page'}).getByRole('button',{name:'Chores',exact:true}).tap()
+            }
+          }else await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Chores',exact:true}).click()
+          const pageRegion=page.getByRole('region',{name:'Family chores'})
+          await pageRegion.getByRole('heading',{name:'Chores',exact:true}).waitFor()
+          await pageRegion.getByRole('heading',{name:'Fixture Member',exact:true}).waitFor()
+          assert.equal(await pageRegion.getByRole('heading',{name:'Fixture Sibling',exact:true}).count(),manager?1:0)
+          if(manager){
+            if(!scenario.mobile)await pageRegion.getByRole('button',{name:/New Chore/}).click()
+            const form=pageRegion.getByRole('form',{name:'New chore'})
+            await form.waitFor()
+            await form.getByLabel('Title',{exact:true}).fill('Wash dishes')
+            await form.getByLabel('Repeat',{exact:true}).selectOption('daily')
+            await form.getByLabel('Fixture Member',{exact:true}).check()
+            await form.getByRole('button',{name:'Save chore',exact:true}).click()
+            await pageRegion.getByText('Wash dishes',{exact:true}).waitFor()
+          }else{
+            assert.equal(await pageRegion.getByRole('button',{name:/New Chore|Manage Feed pets/}).count(),0)
+            await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).tap()
+            await pageRegion.getByText('Completed',{exact:true}).waitFor()
+            assert.equal(posts.length,1)
+            await pageRegion.getByRole('button',{name:'Week',exact:true}).tap()
+            await pageRegion.getByRole('heading',{name:/Mon.*Dec.*28/}).waitFor()
+            assert.equal(await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).count(),0)
+            // No future completion, no tasks on an old account grant.
+            await page.evaluate(()=>window.setFixtureActions(['calendar.view','recipes.view','lists.view']))
+            await page.getByRole('heading',{name:'Home',exact:true}).waitFor()
+            await page.getByRole('button',{name:/Open page menu/}).tap()
+            assert.equal(await page.getByRole('dialog',{name:'Choose a page'}).getByRole('button',{name:'Chores',exact:true}).count(),0)
+          }
+          t.diagnostic(scenario.role+' Chores UI PASS')
+        }finally{await ctx.close()}
+      }}finally{await mobileBrowser.close()}
     })
   } finally {
     await browser?.close()

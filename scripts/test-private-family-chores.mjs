@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import {
   createFamilyMemberAccessTables, setFamilyMemberType,
   setFamilyMemberPermission, setFamilyMemberPersonLink,
@@ -9,7 +12,10 @@ import { registerHousehold, grantHouseholdMembership } from '../Server/household
 import {
   createFamilyChoreTables, createVerifiedFamilyChores, listVerifiedFamilyChores,
   completeVerifiedFamilyChore, reopenVerifiedFamilyChore, stopVerifiedFamilyChore,
+  skipVerifiedFamilyChore,editVerifiedFamilyChoreDetails,familyChoreStorageReady,
 } from '../Server/private-family-chores.mjs'
+import { installPrivateFamilyChoreHttp, serverChoreDate } from '../Server/private-family-chores-http.mjs'
+import { classifyPrivatePhase1PilotRoute } from '../Server/private-phase1-owner-pilot-gate.mjs'
 import { requiredFamilyMemberActions } from '../Server/family-member-route-enforcement.mjs'
 
 function fixture(t) {
@@ -256,4 +262,127 @@ test('malformed input, duplicate or missing person, spoofed actor and excessive 
   assert.throws(()=>listVerifiedFamilyChores(x.a(x.ownerA),{startDate:today,endDate:'2026-12-26'}),/seven-day/)
   assert.throws(()=>listVerifiedFamilyChores(x.a(x.ownerA),{...day(today),personId:12}),/Unexpected/)
   assert.equal(count(x.familyA,'family_chore_audit'),0)
+})
+
+test('removed occurrence preserves other dates; editing details never changes completion',t=>{
+  const x=fixture(t);install(x)
+  const [{seriesId}]=createVerifiedFamilyChores(x.a(x.ownerA),daily)
+  const occurrence={seriesId,date:today}
+  assert.throws(()=>skipVerifiedFamilyChore(x.a(x.childA),occurrence),/cannot perform/)
+  assert.throws(()=>editVerifiedFamilyChoreDetails(x.a(x.childA),{seriesId,title:'Wrong',notes:''}),/cannot perform/)
+  completeVerifiedFamilyChore(x.a(x.childA),occurrence)
+  assert.throws(()=>skipVerifiedFamilyChore(x.a(x.ownerA),occurrence),/Reopen/)
+  editVerifiedFamilyChoreDetails(x.a(x.adultA),{seriesId,title:'Feed cats',notes:'One scoop'})
+  const read=listVerifiedFamilyChores(x.a(x.childA),day(today))[0]
+  assert.equal(read.title,'Feed cats');assert.equal(read.notes,'One scoop');assert.ok(read.completedAt)
+  reopenVerifiedFamilyChore(x.a(x.adultA),occurrence)
+  skipVerifiedFamilyChore(x.a(x.ownerA),occurrence)
+  assert.equal(listVerifiedFamilyChores(x.a(x.childA),day(today)).length,0)
+  assert.equal(listVerifiedFamilyChores(x.a(x.childA),day('2026-12-28')).length,1)
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),occurrence),/unavailable/)
+  assert.equal(count(x.familyA,'family_chore_series'),1)
+  assert.deepEqual(x.familyA.prepare('SELECT action FROM family_chore_audit ORDER BY id').all().map(r=>r.action),['complete','edit','reopen','skip'])
+})
+
+test('a replacement People ID never inherits retired assignments or completion history',t=>{
+  const x=fixture(t);install(x)
+  const [{seriesId}]=createVerifiedFamilyChores(x.a(x.ownerA),daily)
+  completeVerifiedFamilyChore(x.a(x.childA),{seriesId,date:today})
+  x.familyA.exec("DELETE FROM people WHERE id=12; INSERT INTO people VALUES(12,'Replacement');")
+  assert.deepEqual(listVerifiedFamilyChores(x.a(x.childA),day(today)),[])
+  const old=listVerifiedFamilyChores(x.a(x.ownerA),day(today))[0]
+  assert.equal(old.assignedName,'A Child');assert.equal(old.assignedRetired,1);assert.equal(old.canComplete,false)
+  assert.equal(listVerifiedFamilyChores(x.a(x.ownerA),day('2026-12-28')).length,0)
+  assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),{seriesId,date:today}),/unavailable/)
+  assert.throws(()=>reopenVerifiedFamilyChore(x.a(x.ownerA),{seriesId,date:today}),/unavailable/)
+  assert.equal(count(x.familyA,'family_chore_completion'),1)
+})
+
+test('partial task storage and a missing retirement trigger fail closed without repair',t=>{
+  const x=fixture(t)
+  assert.equal(familyChoreStorageReady(x.familyA,'family-a'),false)
+  install(x)
+  assert.equal(familyChoreStorageReady(x.familyA,'family-a'),true)
+  x.familyA.exec('DROP TRIGGER family_chore_retire_deleted_person')
+  assert.throws(()=>familyChoreStorageReady(x.familyA,'family-a'),/reviewed migration/)
+  assert.throws(()=>createFamilyChoreTables(x.familyA,'family-a'),/reviewed migration/)
+  x.familyB.exec('DROP TABLE family_chore_audit')
+  assert.throws(()=>familyChoreStorageReady(x.familyB,'family-b'),/Incomplete/)
+})
+
+test('only reviewed dashboard personal routes pass Phase 1; never proxy these or grant Home actions',()=>{
+  for(const [method,route] of [['GET','/api/family-chores'],['GET','/api/family-chores?startDate=2026-12-27&endDate=2026-12-27'],
+      ...['','/complete','/reopen','/edit','/remove','/stop'].map(suffix=>['POST','/api/family-chores'+suffix])]){
+    for(const role of ['owner','adult','member']){
+      assert.equal(classifyPrivatePhase1PilotRoute(method,route,role,{ownerDashboard:true}),'allowed')
+      assert.equal(classifyPrivatePhase1PilotRoute(method,route,role,{ownerDashboard:false}),'denied')
+    }
+    assert.equal(classifyPrivatePhase1PilotRoute(method,route,'operator',{ownerDashboard:true}),'denied')
+    assert.equal(requiredFamilyMemberActions(method,route),null)
+  }
+  for(const route of ['/api/family-chores/','/api/family-chores/unknown','/API/family-chores','/api/family-chores/%63omplete'])
+    assert.equal(classifyPrivatePhase1PilotRoute('POST',route,'owner',{ownerDashboard:true}),'denied')
+})
+
+test('task HTTP handler revalidates session, scope, permissions and supervisor; empty GET never creates schema',async t=>{
+  const x=fixture(t)
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'fc-chore-http-'))
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  for(const [db,slug] of [[x.familyA,'family-a'],[x.familyB,'family-b']]){
+    db.exec("ALTER TABLE people ADD COLUMN color TEXT NOT NULL DEFAULT '#123456'; ALTER TABLE people ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;")
+    db.prepare('VACUUM INTO ?').run(path.join(root,slug+'.db'))
+  }
+  x.identity.exec('CREATE TABLE private_home_kiosk_sessions(session_id INTEGER PRIMARY KEY)')
+  for(const user of [x.ownerA,x.adultA,x.childA,x.ownerB,x.childB,x.outsider]){
+    x.identity.prepare(`INSERT INTO family_sessions(id,user_id,token_hash,device_label,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?,?,?)`)
+      .run(user,user,'test-session-'+user,'fixture',1,1,Date.now()+120000)
+  }
+  let admitted=true, revokeDuringProbe=false
+  const gets=new Map(),posts=new Map(),blocks=[]
+  const app={get:(route,fn)=>gets.set(route,fn),post:(route,_parse,fn)=>posts.set(route,fn),use:(route,fn)=>blocks.push([route,fn])}
+  const parseJson=()=>{}
+  installPrivateFamilyChoreHttp(app,{
+    enabled:true,identityDatabase:x.identity,operatorUserIds:[x.outsider],
+    trustedHousehold:(req,_res)=>({householdId:[x.ownerB,x.childB].includes(req.familyAccount.user_id)?'family-b':'family-a'}),
+    resolveStorage:slug=>({databasePath:path.join(root,slug+'.db')}),
+    admitted:()=>admitted,verifyBinding:async()=>{
+      if(revokeDuringProbe)x.identity.prepare('UPDATE family_sessions SET revoked_at=? WHERE user_id=?').run(Date.now(),x.childA)
+    },parseJson,
+  })
+  const api='/api/family-chores'
+  async function call(user,method,route,body){
+    const req={originalUrl:route,familyAccount:{user_id:user,id:user},is:type=>type==='application/json',body}
+    const res={code:200,set(){return this},status(code){this.code=code;return this},json(data){this.data=data;return this}}
+    const fn=(method==='GET'?gets:posts).get(route.split('?')[0])
+    assert.ok(fn);await fn(req,res);return res
+  }
+  const date=serverChoreDate()
+  const dbHas=slug=>{const db=new DatabaseSync(path.join(root,slug+'.db'),{readOnly:true});try{return familyChoreStorageReady(db,slug)}finally{db.close()}}
+  assert.equal((await call(x.ownerA,'GET',api)).code,200)
+  assert.equal(dbHas('family-a'),false)
+  assert.equal((await call(x.ownerA,'GET',api+'?startDate=2026-12-25&endDate=2027-01-02')).code,400)
+  assert.equal((await call(x.childA,'POST',api,{...daily,startDate:date})).code,403)
+  assert.equal((await call(x.ownerA,'POST',api,{...daily,startDate:date,assignedPersonIds:[123456]})).code,400)
+  assert.equal(dbHas('family-a'),false)
+  const created=await call(x.adultA,'POST',api,{...daily,startDate:date,assignedPersonIds:[12,13]})
+  assert.equal(created.code,201);assert.equal(dbHas('family-a'),true);assert.equal(dbHas('family-b'),false)
+  const [child,adult]=created.data.created
+  assert.equal((await call(x.ownerA,'GET',api)).data.rows.length,2)
+  assert.equal((await call(x.childA,'GET',api)).data.rows.length,1)
+  assert.equal((await call(x.ownerB,'GET',api)).data.rows.length,0)
+  assert.equal((await call(x.outsider,'GET',api)).code,403)
+  assert.equal((await call(x.childA,'POST',api+'/complete',{seriesId:adult.seriesId,date})).code,404)
+  const completed=await call(x.childA,'POST',api+'/complete',{seriesId:child.seriesId,date})
+  assert.equal(completed.code,200);assert.equal(completed.data.completed,true)
+  assert.equal((await call(x.childA,'POST',api+'/remove',{seriesId:child.seriesId,date})).code,403)
+  grant(x,'tasks.completeAssigned',false)
+  assert.equal((await call(x.childA,'POST',api+'/complete',{seriesId:child.seriesId,date})).code,403)
+  grant(x,'tasks.completeAssigned',true)
+  x.identity.prepare('INSERT INTO private_home_kiosk_sessions VALUES(?)').run(x.ownerA)
+  assert.equal((await call(x.ownerA,'GET',api)).code,403)
+  x.identity.prepare('DELETE FROM private_home_kiosk_sessions WHERE session_id=?').run(x.ownerA)
+  admitted=false;assert.equal((await call(x.ownerA,'GET',api)).code,503);admitted=true
+  revokeDuringProbe=true
+  assert.equal((await call(x.childA,'GET',api)).code,403)
+  assert.equal((await call(x.ownerA,'GET',api)).code,200)
 })

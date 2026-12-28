@@ -1,3 +1,4 @@
+import FamilyChores from './FamilyChores'
 import PersonalAccountSignOut from './PersonalAccountSignOut'
 import { normalizePersonPhoto } from './normalizePersonPhoto'
 import { getHomeWeatherScene, type HomeWeatherPeriod } from './homeWeatherScene'
@@ -1807,7 +1808,9 @@ function App({personalAccount,protectOwnerSettings=false}: {personalAccount?:Per
   const canManageRoutineSettings = !accountOnlySettings
   const editLists = can('lists.edit')
   const addListItems = editLists || (can('lists.view') && can('lists.addItems'))
-  const canAdd = can('events.create') || addListItems || can('recipes.edit')
+  const canViewChores = personalAccount?.choresEnabled === true && can('tasks.view')
+  const canManageChores = canViewChores && can('tasks.manage')
+  const canAdd = can('events.create') || addListItems || can('recipes.edit') || canManageChores
   const editMeals = can('recipes.edit')
   const addGroceries = editLists && can('lists.view')
 
@@ -1821,10 +1824,17 @@ const [page, setPageState] =
     'meals' |
     'people' |
     'lists' |
+    'chores' |
     'householdMembers' |
     'invitations'
   >('home')
+const [choreCreateRequested,setChoreCreateRequested]=useState(false)
+useEffect(()=>{
+  if(page==='chores'&&!canViewChores){setChoreCreateRequested(false);setPageState('home')}
+},[page,canViewChores])
 function setPage(next:typeof page){
+  if(next==='chores'&&!canViewChores)return
+  if(next!=='chores')setChoreCreateRequested(false)
   if(personalMember&&((next==='calendar'&&!can('calendar.view'))||(next==='meals'&&!can('recipes.view'))||(next==='lists'&&!can('lists.view'))||(next==='people'&&!canManageRoutineSettings)||(next==='householdMembers'&&accountOnlySettings)||next==='invitations'))return
   if(protectOwnerSettings && next!==page && !mobileSettingsOpen) lockOwnerSettings()
   setPageState(next)
@@ -2167,7 +2177,8 @@ const mobileNavItems = [
     id: 'lists',
     label: 'Lists',
   },
-].filter(item=>item.id==='meals'?can('recipes.view'):item.id==='lists'?can('lists.view'):item.id==='calendar'||item.id==='schedule'?can('calendar.view'):true) as ReadonlyArray<{id:'today'|'calendar'|'schedule'|'meals'|'lists';label:string}>
+  {id:'chores',label:'Chores'},
+].filter(item=>item.id==='chores'?canViewChores:item.id==='meals'?can('recipes.view'):item.id==='lists'?can('lists.view'):item.id==='calendar'||item.id==='schedule'?can('calendar.view'):true) as ReadonlyArray<{id:'today'|'calendar'|'schedule'|'meals'|'lists'|'chores';label:string}>
 
 type MobileNavId =
   (typeof mobileNavItems)[number]['id']
@@ -2207,7 +2218,7 @@ const mobileNavActiveId: MobileNavId =
           ? 'meals'
           : page === 'lists'
             ? 'lists'
-            : 'today'
+            : page === 'chores' && canViewChores ? 'chores' : 'today'
 
 const mobileNavActiveIndex = Math.max(0,
   mobileNavItems.findIndex(
@@ -2329,6 +2340,7 @@ function openMobileNavItem(
     return
   }
 
+  if(id==='chores'){setPage('chores');return}
   setPage('lists')
 }
 
@@ -14286,10 +14298,11 @@ return (
 
   <button
     type="button"
-    className="sidebar-nav-button"
-    disabled
+    className={`sidebar-nav-button ${page==='chores'?'active-sidebar-nav':''}`}
+    disabled={!canViewChores}
+    onClick={()=>setPage('chores')}
   >
-    <span className="sidebar-nav-icon">☑</span>
+    <span className="sidebar-nav-icon" aria-hidden="true">☑</span>
     <span>Chores</span>
   </button>
 
@@ -15147,6 +15160,15 @@ return (
                 Add something to the calendar
               </small>
             </span>
+          </button>}
+
+          {canManageChores && <button
+            className="quick-add-option"
+            type="button"
+            onClick={()=>{setQuickAddOpen(false);setChoreCreateRequested(true);setPage('chores')}}
+          >
+            <span className="quick-add-option-icon" aria-hidden="true">☑</span>
+            <span className="quick-add-option-text"><strong>Add Chore</strong><small>Assign a task or routine</small></span>
           </button>}
 
           {editLists && <button
@@ -23777,6 +23799,16 @@ onDrop={(event) => {
   )}
         </section>
       )}
+
+{page === 'chores' && canViewChores && personalAccount && (
+  <FamilyChores
+    permissionKey={personalAccount.accountKey+':'+personalAccount.memberType+':'+personalAccount.linkedPersonId+':'+personalAccount.allowedActions.join(',')}
+    canManage={canManageChores}
+    canComplete={can('tasks.completeAssigned')}
+    createRequested={choreCreateRequested}
+    onCreateConsumed={()=>setChoreCreateRequested(false)}
+  />
+)}
 
 {page === 'lists' && (
   <section className="people-page lists-overview">

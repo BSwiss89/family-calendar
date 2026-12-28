@@ -1,4 +1,4 @@
-// Source-only household task engine. Importing never opens or alters a DB.
+// Household task engine. Importing never opens or alters a DB.
 // Runtime integration must explicitly install this schema in the verified
 // household calendar DB and obtain identity, household and local date from
 // the server, NOT the request. No HTTP route is enabled by this module.
@@ -12,22 +12,45 @@ const MAX_ASSIGNEES = 32
 const MAX_SERIES = 500
 const MAX_WINDOW = 7
 
+export class FamilyChoreError extends Error {
+  constructor(message, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+
+// A complete schema is required once installed. Never silently re-create a
+// partially restored task store or bind it to a different household.
+const CHORE_TABLES = ['family_chore_scope','family_chore_series','family_chore_completion','family_chore_audit']
+export function familyChoreStorageReady(db, householdId) {
+  assertHome(householdId)
+  const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'family_chore_%'").all().map(row => row.name))
+  if (names.size === 0) return false
+  if (CHORE_TABLES.some(table => !names.has(table))) throw new FamilyChoreError('Incomplete household task storage.',503)
+  assertScope(db,householdId)
+  if (!db.prepare('PRAGMA table_info(family_chore_series)').all().some(c=>c.name==='assigned_retired') ||
+      db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name IN ('family_chore_retire_deleted_person','family_chore_retire_changed_person_id')").get().n!==2) {
+    throw new FamilyChoreError('Household task storage requires reviewed migration.',503)
+  }
+  return true
+}
+
 function dateKey(value) {
   if (typeof value !== 'string' || !DATE.test(value) ||
-      value < '1900-01-01' || value > '9999-12-31') throw Error('Valid calendar date required.')
+      value < '1900-01-01' || value > '9999-12-31') throw new FamilyChoreError('Valid calendar date required.')
   const d = new Date(value + 'T00:00:00Z')
-  if (!Number.isFinite(d.getTime()) || d.toISOString().slice(0, 10) !== value) throw Error('Valid calendar date required.')
+  if (!Number.isFinite(d.getTime()) || d.toISOString().slice(0, 10) !== value) throw new FamilyChoreError('Valid calendar date required.')
   return value
 }
 const dayNumber = value => Date.parse(dateKey(value) + 'T00:00:00Z') / DAY_MS
 const keyFromDay = value => new Date(value * DAY_MS).toISOString().slice(0, 10)
 const weekDay = value => new Date(value * DAY_MS).getUTCDay()
 function assertHome(value) {
-  if (typeof value !== 'string' || !HOUSEHOLD.test(value)) throw Error('Trusted household required.')
+  if (typeof value !== 'string' || !HOUSEHOLD.test(value)) throw new FamilyChoreError('Trusted household required.',503)
   return value
 }
 function requirePermission(actor, action, assignedPersonId = null) {
-  if (!canFamilyMemberAct(actor, action, { assignedPersonId })) throw Error('This member cannot perform that task action.')
+  if (!canFamilyMemberAct(actor, action, { assignedPersonId })) throw new FamilyChoreError('This member cannot perform that task action.',403)
 }
 function transaction(db, operation) {
   db.exec('BEGIN IMMEDIATE')
@@ -47,8 +70,9 @@ function transaction(db, operation) {
 export function createFamilyChoreTables(db, householdId) {
   assertHome(householdId)
   if (!db?.exec || !db?.prepare || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='people'").get()) {
-    throw Error('Trusted household calendar database required.')
+    throw new FamilyChoreError('Trusted household calendar database required.',503)
   }
+  if (familyChoreStorageReady(db, householdId)) return
   transaction(db, () => {
     db.exec(`
       CREATE TABLE IF NOT EXISTS family_chore_scope (
@@ -60,6 +84,7 @@ export function createFamilyChoreTables(db, householdId) {
         household_id TEXT NOT NULL REFERENCES family_chore_scope(household_id),
         assigned_person_id INTEGER NOT NULL CHECK(assigned_person_id>0),
         assigned_name TEXT NOT NULL,
+        assigned_retired INTEGER NOT NULL DEFAULT 0 CHECK(assigned_retired IN (0,1)),
         title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 200),
         notes TEXT NOT NULL CHECK(length(notes)<=1000),
         kind TEXT NOT NULL CHECK(kind IN ('chore','routine')),
@@ -94,12 +119,25 @@ export function createFamilyChoreTables(db, householdId) {
         household_id TEXT NOT NULL,
         series_id INTEGER NOT NULL,
         occurrence_date TEXT NOT NULL,
-        action TEXT NOT NULL CHECK(action IN ('complete','reopen','stop')),
+        action TEXT NOT NULL CHECK(action IN ('complete','reopen','stop','skip','edit')),
         by_user_id INTEGER NOT NULL CHECK(by_user_id>0),
         by_person_id INTEGER,
         at INTEGER NOT NULL CHECK(at>0),
         FOREIGN KEY(household_id,series_id) REFERENCES family_chore_series(household_id,id)
       ) STRICT;
+      CREATE INDEX IF NOT EXISTS family_chore_completion_date ON family_chore_completion(household_id,occurrence_date);
+      CREATE INDEX IF NOT EXISTS family_chore_audit_occurrence ON family_chore_audit(household_id,series_id,occurrence_date,action);
+      -- Existing People IDs are INTEGER PRIMARY KEY (not AUTOINCREMENT). A
+      -- deleted profile's ID may be reused; retire its tasks in the SAME DB
+      -- transaction so a new person cannot inherit that profile's chores.
+      CREATE TRIGGER IF NOT EXISTS family_chore_retire_deleted_person
+        AFTER DELETE ON people BEGIN
+          UPDATE family_chore_series SET assigned_retired=1 WHERE assigned_person_id=OLD.id;
+        END;
+      CREATE TRIGGER IF NOT EXISTS family_chore_retire_changed_person_id
+        AFTER UPDATE OF id ON people WHEN OLD.id<>NEW.id BEGIN
+          UPDATE family_chore_series SET assigned_retired=1 WHERE assigned_person_id=OLD.id;
+        END;
     `)
     db.prepare('INSERT OR IGNORE INTO family_chore_scope(singleton,household_id) VALUES (1,?)').run(householdId)
     assertScope(db, householdId)
@@ -108,7 +146,7 @@ export function createFamilyChoreTables(db, householdId) {
 
 function assertScope(db, householdId) {
   if (db.prepare('SELECT household_id FROM family_chore_scope WHERE singleton=1').get()?.household_id !== householdId) {
-    throw Error('Household chore storage binding mismatch.')
+    throw new FamilyChoreError('Household chore storage binding mismatch.',503)
   }
 }
 function context(input) {
@@ -116,39 +154,39 @@ function context(input) {
   assertHome(householdId)
   if (!identityDatabase?.prepare || !db?.prepare || identityDatabase === db ||
       !isId(serverVerifiedUserId) || typeof adultCoAdmin !== 'boolean') {
-    throw Error('Trusted household task identity and separate calendar database required.')
+    throw new FamilyChoreError('Trusted household task identity and separate calendar database required.',503)
   }
-  assertScope(db, householdId)
+  if (!familyChoreStorageReady(db,householdId)) throw new FamilyChoreError('Household task storage not initialized.',503)
   const actor = getVerifiedFamilyMemberAuthorization(identityDatabase, {
     householdId, serverVerifiedUserId, householdDatabase: db, adultCoAdmin,
   })
-  if (!actor) throw Error('Active household member required.')
+  if (!actor) throw new FamilyChoreError('Active household member required.',403)
   return { db, householdId, serverVerifiedUserId, actor }
 }
 
 function exactObject(value, keys) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).some(key => !keys.includes(key))) throw Error('Unexpected task fields.')
+      Object.keys(value).some(key => !keys.includes(key))) throw new FamilyChoreError('Unexpected task fields.')
 }
-function seriesInput(input) {
+export function validateFamilyChoreDraft(input) {
   exactObject(input, ['title','notes','assignedPersonIds','kind','startDate','endDate','repeat','weekdays','dueTime','routineSlot'])
   const { title, notes = '', assignedPersonIds, kind = 'chore',
     startDate, endDate = null, repeat = 'once', weekdays = [], dueTime = null, routineSlot = null } = input
   if (typeof title !== 'string' || !title.trim() || title.trim().length > 200 ||
-      typeof notes !== 'string' || notes.length > 1000) throw Error('Valid task title and notes required.')
+      typeof notes !== 'string' || notes.length > 1000) throw new FamilyChoreError('Valid task title and notes required.')
   if (!Array.isArray(assignedPersonIds) || !assignedPersonIds.length ||
       assignedPersonIds.length > MAX_ASSIGNEES || !assignedPersonIds.every(isId) ||
-      new Set(assignedPersonIds).size !== assignedPersonIds.length) throw Error('Choose unique household People.')
+      new Set(assignedPersonIds).size !== assignedPersonIds.length) throw new FamilyChoreError('Choose unique household People.')
   dateKey(startDate)
-  if (endDate !== null && dateKey(endDate) < startDate) throw Error('Task end precedes its start.')
-  if (!['chore','routine'].includes(kind) || !['once','daily','weekly','monthly'].includes(repeat)) throw Error('Invalid task schedule.')
+  if (endDate !== null && dateKey(endDate) < startDate) throw new FamilyChoreError('Task end precedes its start.')
+  if (!['chore','routine'].includes(kind) || !['once','daily','weekly','monthly'].includes(repeat)) throw new FamilyChoreError('Invalid task schedule.')
   if (kind === 'routine' && (!['daily','weekly'].includes(repeat) ||
-      !['morning','afternoon','evening'].includes(routineSlot) || dueTime !== null)) throw Error('Routine requires a repeating time-of-day slot.')
-  if (kind === 'chore' && routineSlot !== null) throw Error('Only a routine has a time-of-day slot.')
-  if (dueTime !== null && (typeof dueTime !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(dueTime))) throw Error('Invalid task time.')
+      !['morning','afternoon','evening'].includes(routineSlot) || dueTime !== null)) throw new FamilyChoreError('Routine requires a repeating time-of-day slot.')
+  if (kind === 'chore' && routineSlot !== null) throw new FamilyChoreError('Only a routine has a time-of-day slot.')
+  if (dueTime !== null && (typeof dueTime !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(dueTime))) throw new FamilyChoreError('Invalid task time.')
   if (!Array.isArray(weekdays) || weekdays.length > 7 ||
       !weekdays.every(n => Number.isInteger(n) && n >= 0 && n <= 6) ||
-      new Set(weekdays).size !== weekdays.length || (repeat !== 'weekly' && weekdays.length)) throw Error('Invalid weekly days.')
+      new Set(weekdays).size !== weekdays.length || (repeat !== 'weekly' && weekdays.length)) throw new FamilyChoreError('Invalid weekly days.')
   // Sunday=0, Saturday=6. Weekly without explicit days repeats on start day.
   const mask = repeat === 'weekly'
     ? (weekdays.length ? weekdays : [weekDay(dayNumber(startDate))]).reduce((a, n) => a | (1 << n), 0) : 0
@@ -156,7 +194,7 @@ function seriesInput(input) {
 }
 
 const SERIES_SELECT = `SELECT id AS seriesId, assigned_person_id AS assignedPersonId,
- assigned_name AS assignedName, title, notes, kind, start_date AS startDate, end_date AS endDate,
+ assigned_name AS assignedName, assigned_retired AS assignedRetired, title, notes, kind, start_date AS startDate, end_date AS endDate,
  repeat_rule AS repeat, weekdays_mask AS weekdaysMask, due_time AS dueTime,
  routine_slot AS routineSlot, stopped_from AS stoppedFrom FROM family_chore_series`
 
@@ -179,14 +217,14 @@ export function createVerifiedFamilyChores(input, draft) {
   const { db, householdId, serverVerifiedUserId, actor } = context(input)
   requirePermission(actor, 'tasks.view')
   requirePermission(actor, 'tasks.manage')
-  const item = seriesInput(draft)
+  const item = validateFamilyChoreDraft(draft)
   return transaction(db, () => {
     // A bounded first version prevents unbounded expanded day/week responses.
-    const count = db.prepare('SELECT count(*) AS n FROM family_chore_series WHERE household_id=? AND stopped_from IS NULL AND (end_date IS NULL OR end_date >= ?) AND (repeat_rule<>\'once\' OR start_date>=?)').get(householdId,item.startDate,item.startDate).n
-    if (count + item.assignedPersonIds.length > MAX_SERIES) throw Error('Too many active tasks.')
+    const count = db.prepare('SELECT count(*) AS n FROM family_chore_series WHERE household_id=? AND assigned_retired=0 AND stopped_from IS NULL AND (end_date IS NULL OR end_date >= ?) AND (repeat_rule<>\'once\' OR start_date>=?)').get(householdId,item.startDate,item.startDate).n
+    if (count + item.assignedPersonIds.length > MAX_SERIES) throw new FamilyChoreError('Too many active tasks.')
     const people = item.assignedPersonIds.map(id => {
       const row = person(db, id)
-      if (!row) throw Error('Assigned Person no longer exists in this household.')
+      if (!row) throw new FamilyChoreError('Assigned Person no longer exists in this household.')
       return row
     })
     const insert = db.prepare(`INSERT INTO family_chore_series
@@ -206,36 +244,41 @@ export function listVerifiedFamilyChores(input, range) {
   exactObject(range, ['startDate','endDate'])
   const { startDate, endDate } = range
   const first = dayNumber(startDate), last = dayNumber(endDate)
-  if (last < first || last - first >= MAX_WINDOW) throw Error('Choose a day or a seven-day task window.')
+  if (last < first || last - first >= MAX_WINDOW) throw new FamilyChoreError('Choose a day or a seven-day task window.')
   const manager = canFamilyMemberAct(actor, 'tasks.manage')
   if (!manager && !isId(actor.personId)) return []
   const dateFilter = ` WHERE household_id=? AND start_date<=? AND (end_date IS NULL OR end_date>=?)
     AND (stopped_from IS NULL OR stopped_from>?) AND (repeat_rule<>'once' OR start_date>=?)`
   const filter = manager ? '' : ' AND assigned_person_id=?'
   const args = [householdId,endDate,startDate,startDate,startDate,...(manager?[]:[actor.personId])]
-  const series = db.prepare(SERIES_SELECT + dateFilter + filter + ' ORDER BY id LIMIT 501').all(...args)
-  if (series.length > MAX_SERIES) throw Error('Too many tasks in this window.')
+  const series = db.prepare(SERIES_SELECT + dateFilter + filter + (manager?'':' AND assigned_retired=0') + ' ORDER BY id LIMIT 501').all(...args)
+  if (series.length > MAX_SERIES) throw new FamilyChoreError('Too many tasks in this window.')
   const completions = db.prepare(`SELECT series_id AS seriesId, occurrence_date AS date, completed_at AS completedAt
     FROM family_chore_completion WHERE household_id=? AND occurrence_date BETWEEN ? AND ?` + filter)
     .all(householdId,startDate,endDate,...(manager?[]:[actor.personId]))
   const byOccurrence = new Map(completions.map(c => [c.seriesId + ':' + c.date,c.completedAt]))
+  const skipped = new Set(db.prepare("SELECT series_id AS seriesId, occurrence_date AS date FROM family_chore_audit WHERE household_id=? AND action='skip' AND occurrence_date BETWEEN ? AND ?").all(householdId,startDate,endDate).map(r=>r.seriesId+':'+r.date))
   const rows = []
   for (let day = first; day <= last; day++) {
     const date = keyFromDay(day)
     for (const s of series) {
       if (!occurrenceExists(s,date)) continue
-      rows.push({ ...s, date, completedAt: byOccurrence.get(s.seriesId + ':' + date) ?? null,
-        canComplete: canFamilyMemberAct(actor,'tasks.completeAssigned',{assignedPersonId:s.assignedPersonId}) })
+      const occurrenceKey = s.seriesId + ':' + date
+      const completedAt = byOccurrence.get(occurrenceKey) ?? null
+      if (skipped.has(occurrenceKey) || (s.assignedRetired && completedAt === null)) continue
+      rows.push({ ...s, date, completedAt,
+        canComplete: !s.assignedRetired && canFamilyMemberAct(actor,'tasks.completeAssigned',{assignedPersonId:s.assignedPersonId}) })
     }
   }
   return rows
 }
 
 function findOccurrence(db, householdId, seriesId, date) {
-  if (!isId(seriesId)) throw Error('Valid assigned task required.')
+  if (!isId(seriesId)) throw new FamilyChoreError('Valid assigned task required.')
   dateKey(date)
   const row = db.prepare(SERIES_SELECT + ' WHERE household_id=? AND id=?').get(householdId,seriesId)
-  if (!row || !occurrenceExists(row,date)) throw Error('Assigned task unavailable.')
+  if (!row || row.assignedRetired || !occurrenceExists(row,date) ||
+      db.prepare("SELECT 1 FROM family_chore_audit WHERE household_id=? AND series_id=? AND occurrence_date=? AND action='skip' LIMIT 1").get(householdId,seriesId,date)) throw new FamilyChoreError('Assigned task unavailable.',404)
   return row
 }
 function audit(db, c, seriesId, date, action, now) {
@@ -251,15 +294,15 @@ export function completeVerifiedFamilyChore(input, occurrence) {
   const { seriesId,date } = occurrence
   // The future HTTP caller derives this civil day from trusted household
   // timezone configuration. A supplied occurrence date is not today's clock.
-  if (dateKey(date) > dateKey(input.serverLocalDate)) throw Error('Future tasks cannot be completed early.')
+  if (dateKey(date) > dateKey(input.serverLocalDate)) throw new FamilyChoreError('Future tasks cannot be completed early.')
   return transaction(c.db, () => {
     const s = findOccurrence(c.db,c.householdId,seriesId,date)
-    if (!person(c.db,s.assignedPersonId)) throw Error('Assigned task unavailable.')
+    if (!person(c.db,s.assignedPersonId)) throw new FamilyChoreError('Assigned task unavailable.',404)
     requirePermission(c.actor,'tasks.completeAssigned',s.assignedPersonId)
     const existing = c.db.prepare(`SELECT completed_by_user_id AS userId FROM family_chore_completion
       WHERE household_id=? AND series_id=? AND occurrence_date=?`).get(c.householdId,seriesId,date)
     if (existing) {
-      if (existing.userId !== c.serverVerifiedUserId) throw Error('Assigned task was completed by another account.')
+      if (existing.userId !== c.serverVerifiedUserId) throw new FamilyChoreError('Assigned task was completed by another account.',409)
       return {seriesId,date,completed:true,alreadyCompleted:true}
     }
     const now = Date.now()
@@ -294,15 +337,55 @@ export function stopVerifiedFamilyChore(input, request) {
   requirePermission(c.actor,'tasks.manage')
   exactObject(request,['seriesId','fromDate'])
   const {seriesId,fromDate} = request
-  if (!isId(seriesId) || dateKey(fromDate) <= dateKey(input.serverLocalDate)) throw Error('Stop date must be after today.')
+  if (!isId(seriesId) || dateKey(fromDate) <= dateKey(input.serverLocalDate)) throw new FamilyChoreError('Stop date must be after today.')
   return transaction(c.db, () => {
     const s = c.db.prepare(SERIES_SELECT + ' WHERE household_id=? AND id=?').get(c.householdId,seriesId)
-    if (!s) throw Error('Assigned task unavailable.')
+    if (!s || s.assignedRetired) throw new FamilyChoreError('Assigned task unavailable.',404)
     if (s.stoppedFrom !== null && s.stoppedFrom <= fromDate) return {seriesId,stopped:false}
     // Never hide an existing completion, even if a clock moved backwards.
-    if (c.db.prepare('SELECT 1 FROM family_chore_completion WHERE household_id=? AND series_id=? AND occurrence_date>=? LIMIT 1').get(c.householdId,seriesId,fromDate)) throw Error('Stop date conflicts with task history.')
+    if (c.db.prepare('SELECT 1 FROM family_chore_completion WHERE household_id=? AND series_id=? AND occurrence_date>=? LIMIT 1').get(c.householdId,seriesId,fromDate)) throw new FamilyChoreError('Stop date conflicts with task history.',409)
     c.db.prepare('UPDATE family_chore_series SET stopped_from=? WHERE household_id=? AND id=?').run(fromDate,c.householdId,seriesId)
     audit(c.db,c,seriesId,fromDate,'stop',Date.now())
     return {seriesId,stopped:true}
+  })
+}
+
+// Remove one incomplete occurrence without deleting the series or history.
+// Explicitly reopen a completed task before removing it.
+export function skipVerifiedFamilyChore(input, occurrence) {
+  const c = context(input)
+  requirePermission(c.actor,'tasks.view')
+  requirePermission(c.actor,'tasks.manage')
+  exactObject(occurrence,['seriesId','date'])
+  const {seriesId,date} = occurrence
+  return transaction(c.db, () => {
+    findOccurrence(c.db,c.householdId,seriesId,date)
+    if (c.db.prepare('SELECT 1 FROM family_chore_completion WHERE household_id=? AND series_id=? AND occurrence_date=?').get(c.householdId,seriesId,date)) {
+      throw new FamilyChoreError('Reopen this completed task before removing it.',409)
+    }
+    audit(c.db,c,seriesId,date,'skip',Date.now())
+    return {seriesId,date,removed:true}
+  })
+}
+
+// Change the assignment's display details without moving or reassigning any
+// occurrences (especially those already completed). Schedule changes use a
+// new series; completed occurrences and prior audit records remain intact.
+export function editVerifiedFamilyChoreDetails(input, request) {
+  const c = context(input)
+  requirePermission(c.actor,'tasks.view')
+  requirePermission(c.actor,'tasks.manage')
+  exactObject(request,['seriesId','title','notes'])
+  const {seriesId,title,notes} = request
+  if (!isId(seriesId) || typeof title !== 'string' || !title.trim() || title.trim().length>200 ||
+      typeof notes !== 'string' || notes.length>1000) throw new FamilyChoreError('Valid task title and notes required.')
+  return transaction(c.db, () => {
+    const row=c.db.prepare(SERIES_SELECT+' WHERE household_id=? AND id=?').get(c.householdId,seriesId)
+    if (!row || row.assignedRetired || (row.stoppedFrom!==null && row.stoppedFrom<=dateKey(input.serverLocalDate))) {
+      throw new FamilyChoreError('Assigned task unavailable.',404)
+    }
+    c.db.prepare('UPDATE family_chore_series SET title=?,notes=? WHERE household_id=? AND id=?').run(title.trim(),notes.trim(),c.householdId,seriesId)
+    audit(c.db,c,seriesId,dateKey(input.serverLocalDate),'edit',Date.now())
+    return {seriesId,updated:true}
   })
 }

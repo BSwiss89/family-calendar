@@ -4,6 +4,7 @@ import { profileStorageKey } from './householdProfileSelection.mjs'
 export type PersonalCalendarIdentity = {
   memberType: 'owner' | 'adult' | 'child'
   allowedActions: string[]
+  choresEnabled?: boolean
   linkedPersonId: number | null
   linkedPersonName: string | null
   displayName: string
@@ -26,7 +27,7 @@ export function parsePersonalCalendarIdentity(value: unknown): PersonalCalendarI
   const accountKey = profileStorageKey(v.username, v.householdId)
   if (!accountKey) return null
   return {
-    memberType: v.memberType, allowedActions: v.allowedActions,
+    memberType: v.memberType, allowedActions: v.allowedActions, ...(v.choresEnabled===true?{choresEnabled:true}:{}),
     linkedPersonId: v.linkedPersonId as number | null,
     linkedPersonName: v.linkedPersonName as string | null,
     displayName: v.displayName, username: v.username, accountKey,
