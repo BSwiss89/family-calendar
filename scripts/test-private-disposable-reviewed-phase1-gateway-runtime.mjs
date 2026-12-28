@@ -718,8 +718,10 @@ test('original Owner dashboard is served on the existing supervised gateway with
  }finally{await runtime.shutdown()}
 })
 
-test('restored household dashboard enrolls personal Adult and Child accounts with server-enforced grants',{timeout:120000},async t=>{
- const runtime=await launchDisposableReviewedPhase1Gateway({...fixture(t,{invited:true}),ownerDashboard:true})
+test('restored household dashboard enrolls personal Adult and Child accounts with server-enforced grants',{timeout:180000},async t=>{
+ const options={...fixture(t,{invited:true}),ownerDashboard:true}
+ const runtime=await launchDisposableReviewedPhase1Gateway(options)
+ let backupStopping=false
  const get=(route,cookie)=>request(runtime.base,route,{cookie})
  const post=(route,body,cookie)=>request(runtime.base,route,{method:'POST',body,cookie})
  async function login(username,pw=password){
@@ -842,7 +844,53 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
   const invitedUser=(await adultSettings('/api/households/member-access')).content.members.find(m=>m.username==='adultinvitedmember')
   assert.ok(invitedUser);assert.equal(invitedUser.memberType,null)
   assert.equal((await adultSettings('/api/households/members/'+invitedUser.userId+'/remove','POST',{})).response.status,200)
-  const delegation = '/api/households/child-list-addition'
+  // Real authenticated chore HTTP routes use only the current household
+  // and member grants, without a separate Settings visit or client actor.
+  const chores='/api/family-chores'
+  const empty=await get(chores,owner)
+  assert.equal(empty.response.status,200)
+  assert.deepEqual(empty.content.rows,[])
+  assert.equal((await get('/api/households/my-member-access',owner)).content.choresEnabled,true)
+  assert.equal((await get(chores)).response.status,401)
+  assert.equal((await get(chores,operator)).response.status,404)
+  assert.equal((await request(runtime.base,'/api/people/'+person.id,{cookie:owner,method:'DELETE'})).response.status,409)
+  const taskDay=empty.content.today
+  const taskDraft={title:'Family chore QA',assignedPersonIds:[person.id],startDate:taskDay,repeat:'daily'}
+  assert.equal((await post(chores,taskDraft,child.cookie)).response.status,403)
+  const added=await post(chores,taskDraft,adult.cookie)
+  assert.equal(added.response.status,201)
+  const taskId=added.content.created[0].seriesId
+  const occurrence={seriesId:taskId,date:taskDay}
+  const childTasks=await get(chores,child.cookie)
+  assert.equal(childTasks.response.status,200)
+  assert.equal(childTasks.content.canManage,false)
+  assert.equal(childTasks.content.rows.length,1)
+  assert.equal(childTasks.content.rows[0].canComplete,true)
+  assert.equal(childTasks.content.people[0].id,person.id)
+  assert.deepEqual((await get(chores,other)).content.rows,[])
+  assert.equal((await post(chores+'/complete',occurrence,owner)).response.status,404)
+  assert.equal((await post(chores+'/complete',{...occurrence,actor:'owner'},child.cookie)).response.status,400)
+  assert.equal((await request(runtime.base,chores+'/complete',{method:'POST',cookie:child.cookie,body:occurrence,headers:{Origin:'https://different.invalid'}})).response.status,403)
+  assert.equal((await post(chores+'/complete',occurrence,child.cookie)).content.alreadyCompleted,false)
+  assert.equal((await post(chores+'/complete',occurrence,child.cookie)).content.alreadyCompleted,true)
+  assert.equal((await post(chores+'/reopen',occurrence,child.cookie)).response.status,403)
+  assert.equal((await post(chores+'/reopen',occurrence,adult.cookie)).content.reopened,true)
+  assert.equal((await adultSettings('/api/households/members/'+child.id+'/permission','POST',{action:'tasks.completeAssigned',enabled:false})).response.status,200)
+  assert.equal((await post(chores+'/complete',occurrence,child.cookie)).response.status,403)
+  assert.equal((await get(chores,child.cookie)).content.rows[0].canComplete,false)
+  assert.equal((await adultSettings('/api/households/members/'+child.id+'/permission','POST',{action:'tasks.completeAssigned',enabled:true})).response.status,200)
+  assert.equal((await post(chores+'/complete',occurrence,child.cookie)).content.completed,true)
+  assert.equal((await adultSettings('/api/households/members/'+child.id+'/permission','POST',{action:'tasks.view',enabled:false})).response.status,200)
+  assert.equal((await get(chores,child.cookie)).response.status,403)
+  assert.equal((await adultSettings('/api/households/members/'+child.id+'/permission','POST',{action:'tasks.view',enabled:true})).response.status,200)
+  assert.equal((await get(chores,child.cookie)).content.rows[0].title,'Family chore QA')
+  assert.ok((await get(chores,owner)).content.rows[0].completedAt)
+  // The first create initialized only the intended household storage.
+  for (const [slug,expected] of [[options.primaryHouseholdId,false],[options.invitedHouseholdId,true]]) {
+    const db=new DatabaseSync(path.join(options.storageRoot,'households',slug,'data','calendar.db'),{readOnly:true})
+    try{assert.equal(Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name='family_chore_scope'").get()),expected)}finally{db.close()}
+  }
+  const delegation = '/api/households/child-list-addition' 
   const grant = {childId:child.id, enabled:true, password}
   const createdList = await post('/api/lists', {name:'Household groceries'}, owner)
   assert.equal(createdList.response.status,201)
@@ -925,5 +973,23 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
   assert.equal((await settings('/api/households/settings-pin',owner,'POST',{pin:null,confirmation:null})).response.status,200)
   assert.deepEqual((await get('/api/households/settings-pin',owner)).content,{pinEnabled:false})
   assert.equal((await post('/api/households/settings-unlock',{},owner)).response.status,200)
- }finally{await runtime.shutdown()}
+  assert.notEqual((await get(chores,childOtherDevice)).response.status,200)
+  assert.ok((await get(chores,owner)).content.rows[0].completedAt)
+  // Existing coordinated cold backup/restore preflight also covers new tables,
+  // without new data files or changes to the deployment/hold mechanics.
+  backupStopping=true
+  const receipt=await runtime.shutdownAndCaptureBackup()
+  assert.equal(receipt.coordinatedBackupVerified,true)
+  const bundle=path.join(options.fixtureRoot,'coordinated-backups',receipt.backupName)
+  const root=path.join(bundle,'snapshot')
+  const {verifyOfflinePrivateRestoreSet}=await import('../Server/private-restore-preflight.mjs')
+  const attestation=JSON.parse(fs.readFileSync(path.join(bundle,'ATTESTATION.json'),'utf8'))
+  assert.equal(verifyOfflinePrivateRestoreSet({serverDirectory,restoreRoot:root},attestation).ok,true)
+  const copied=new DatabaseSync(path.join(root,'households',options.invitedHouseholdId,'data','calendar.db'),{readOnly:true})
+  try{
+    assert.equal(copied.prepare('SELECT title FROM family_chore_series WHERE id=?').get(taskId).title,'Family chore QA')
+    assert.equal(copied.prepare('SELECT COUNT(*) AS n FROM family_chore_completion WHERE series_id=? AND occurrence_date=?').get(taskId,taskDay).n,1)
+    assert.equal(copied.prepare('SELECT COUNT(*) AS n FROM family_chore_audit WHERE series_id=?').get(taskId).n,3)
+  }finally{copied.close()}
+ }finally{if(!backupStopping)await runtime.shutdown()}
 })

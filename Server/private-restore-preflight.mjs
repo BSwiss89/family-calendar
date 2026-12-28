@@ -15,6 +15,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { resolveHouseholdStorage } from './household-storage.mjs'
+import { familyChoreStorageReady } from './private-family-chores.mjs'
 import { hasVerifiedInvitedOwner } from './private-household-activation-records.mjs'
 
 const STAGE_MARKER = '.family-calendar-restore-review.json'
@@ -199,6 +200,11 @@ function inspectSet({ serverDirectory, restoreRoot }) {
         continue
       }
       requireTables(db, ['events'], 'household')
+      // The task store is optional for untouched households. If present,
+      // it must be complete and bound to this exact verified storage slug.
+      try { familyChoreStorageReady(db,household.slug) } catch {
+        fail('household task storage is incomplete or bound to another household.')
+      }
       // A source-local outbox is transactionally tied to calendar event
       // writes. A restore candidate with undelivered source changes could
       // expose stale invitations even when the CENTRAL journal is empty.

@@ -21537,7 +21537,7 @@ body:has(.list-icon-picker-overlay) .lists-overview > .calendar-floating-add {
     outline-offset: -2px;
   }
 
-  @media (max-height: 500px) {
+  @media (max-height: 540px) {
     .quick-add-sheet.quick-add-actions-sheet {
       max-height: calc(100dvh - env(safe-area-inset-bottom) - 86px);
       overflow-y: auto;

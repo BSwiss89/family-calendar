@@ -1,0 +1,112 @@
+.people-page.family-chores-page {
+  --chore-ink: #22334b;
+  --chore-muted: #647082;
+  --chore-surface: rgba(255,255,255,.92);
+  --chore-line: #dfe4e9;
+  width: min(100%, 1200px);
+  box-sizing: border-box;
+  margin-inline: auto;
+  padding-bottom: 100px;
+  color: var(--chore-ink);
+}
+.family-chores-heading, .family-chore-toolbar, .family-chore-person-header,
+.family-chore-editor-heading, .family-chore-editor-actions {
+  display: flex; align-items: center; gap: 12px; justify-content: space-between;
+}
+.family-chores-heading { margin-bottom: 18px; }
+.family-chores-heading h2 { margin: 0; font-size: clamp(28px,4vw,40px); line-height: 1.1; }
+.family-chores-heading p { color: var(--chore-muted); margin: 7px 0 0; }
+.family-chores-page button {
+  font: inherit; cursor: pointer; min-height: 42px; border-radius: 11px; padding: 9px 13px;
+  background: #fff; color: var(--chore-ink); border: 1px solid var(--chore-line);
+}
+.family-chores-page button:disabled { opacity: .52; cursor: default; }
+.family-chores-page button:focus-visible, .family-chores-page input:focus-visible,
+.family-chores-page select:focus-visible, .family-chores-page textarea:focus-visible {
+  outline: 2px solid #2667de; outline-offset: 2px;
+}
+.family-chores-page .family-chore-primary { background: #234d96; border-color: #234d96; color: #fff; font-weight: 750; }
+.family-chore-toolbar { flex-wrap: wrap; margin-bottom: 18px; }
+.family-chore-view, .family-chore-date, .family-chore-toolbar-end { display: flex; align-items: center; gap: 6px; }
+.family-chore-view { padding: 3px; border-radius: 13px; background: rgba(255,255,255,.62); border: 1px solid var(--chore-line); }
+.family-chore-view button { border: 0; min-width: 70px; background: transparent; }
+.family-chore-view button[aria-pressed=true], .family-chore-weekdays button[aria-pressed=true] { background: #dce8fd; color: #173d86; font-weight: 750; }
+.family-chore-date { flex: 1 1 220px; justify-content: center; }
+.family-chore-date span { text-align: center; flex: 1 1 auto; max-width: 280px; font-weight: 750; }
+.family-chore-date button { min-width: 42px; font-size: 22px; line-height: 1; }
+.family-chore-board { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 14px; align-items: start; }
+.family-chore-person {
+  border: 1px solid var(--chore-line); border-radius: 20px; background: var(--chore-surface);
+  padding: 15px; box-shadow: 0 7px 18px #283c5910; min-width: 0;
+}
+.family-chore-person-header { justify-content: flex-start; gap: 11px; padding: 3px 0 11px; }
+.family-chore-avatar {
+  width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 44px;
+  background: color-mix(in srgb,var(--chore-person-color) 28%,white); border: 2px solid var(--chore-person-color);
+  font-size: 20px; font-weight: 800; color: #243044;
+}
+.family-chore-person-header h3 { font-size: 19px; margin: 0 0 2px; overflow-wrap: anywhere; }
+.family-chore-person-header span:not(.family-chore-avatar) { color: var(--chore-muted); font-size: 13px; font-weight: 650; }
+.family-chore-person progress { width: 100%; height: 8px; display: block; appearance: none; border: 0; border-radius: 20px; overflow: hidden; background: #e8edf1; color: var(--chore-person-color); }
+.family-chore-person progress::-webkit-progress-bar { background: #e8edf1; }
+.family-chore-person progress::-webkit-progress-value { background: var(--chore-person-color); border-radius: 20px; }
+.family-chore-person progress::-moz-progress-bar { background: var(--chore-person-color); border-radius: 20px; }
+.family-chore-list { list-style: none; padding: 0; margin: 10px 0 0; }
+.family-chore-row { border-top: 1px solid #e8ebef; padding: 12px 0; }
+.family-chore-row:last-child { padding-bottom: 3px; }
+.family-chore-row-main { display: flex; gap: 11px; align-items: flex-start; }
+.family-chores-page .family-chore-check, .family-chore-status {
+  flex: 0 0 40px; width: 40px; height: 40px; min-height: 40px; display: grid; padding: 0; place-items: center;
+  border: 1.6px solid #9aa8ba; border-radius: 12px; font-size: 21px; background: #fff;
+}
+.family-chores-page .family-chore-check { border-color: #305ca8; color: #285db8; }
+.family-chore-check span { opacity: .4; }
+.family-chore-check:hover { background: #e6f0ff; }
+.family-chore-status { background: #f3f5f7; color: #8d99aa; }
+.family-chore-status.done { background: #e0f2e8; color: #256648; border-color: #b1d9c4; }
+.family-chore-description { flex: 1; min-width: 0; padding-top: 3px; }
+.family-chore-description strong { display: block; font-size: 16px; overflow-wrap: anywhere; line-height: 1.3; }
+.family-chore-row.is-complete .family-chore-description strong { color: #66756c; text-decoration: line-through; }
+.family-chore-meta { display: flex; flex-wrap: wrap; gap: 3px 9px; margin-top: 4px; color: var(--chore-muted); font-size: 12px; }
+.family-chore-meta span { text-transform: capitalize; }
+.family-chore-meta .family-chore-completed-label { color: #29633e; font-weight: 700; }
+.family-chore-description p { margin: 5px 0 0; color: var(--chore-muted); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.family-chores-page .family-chore-more { padding: 0; min-width: 34px; min-height: 40px; border: 0; font-size: 23px; background: transparent; }
+.family-chore-row-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.family-chore-row-actions button { font-size: 13px; min-height: 38px; padding: 7px 9px; }
+.family-chores-page .family-chore-danger { color: #a23838; }
+.family-chore-day-heading { color: var(--chore-muted); font-size: 13px; margin: 15px 0 0; font-weight: 750; }
+.family-chore-empty, .family-chore-empty-card { color: var(--chore-muted); margin: 14px 0 5px; }
+.family-chore-empty { padding: 20px; border-radius: 14px; background: var(--chore-surface); }
+.family-chore-empty-card { font-size: 14px; }
+.family-chore-editor {
+  background: var(--chore-surface); border-radius: 18px; border: 1px solid var(--chore-line);
+  padding: 18px; margin-bottom: 18px; display: grid; gap: 13px; box-shadow: 0 7px 18px #283c5910;
+}
+.family-chore-editor-heading h3 { margin: 0; font-size: 22px; }
+.family-chore-editor-heading button { padding: 0; width: 42px; font-size: 24px; }
+.family-chore-editor label { display: grid; gap: 5px; font-size: 14px; font-weight: 650; min-width: 0; }
+.family-chore-editor input:not([type=checkbox]), .family-chore-editor select, .family-chore-editor textarea {
+  min-width: 0; width: 100%; box-sizing: border-box; padding: 10px; min-height: 44px; border-radius: 9px;
+  border: 1px solid #cfd8e1; color: var(--chore-ink); background: white; font: inherit; font-size: 16px;
+}
+.family-chore-editor textarea { min-height: 64px; resize: vertical; }
+.family-chore-form-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,210px),1fr)); gap: 12px; }
+.family-chore-fieldset { min-width: 0; border: 1px solid var(--chore-line); border-radius: 12px; padding: 9px 12px 12px; }
+.family-chore-fieldset legend { padding-inline: 5px; font-weight: 700; }
+.family-chore-weekdays, .family-chore-assignees { display: flex; flex-wrap: wrap; gap: 7px; }
+.family-chore-fieldset small,.family-chore-editor>small { display: block; color: var(--chore-muted); margin-top: 6px; font-size: 12px; }
+.family-chore-editor .family-chore-assignee { display: flex; align-items: center; padding: 9px; gap: 8px; border: 1px solid var(--chore-line); border-radius: 10px; min-height: 42px; box-sizing: border-box; }
+.family-chore-assignee input { accent-color: #245da9; width: 18px; height: 18px; }
+.family-chore-editor-actions { justify-content: flex-end; }
+.family-chore-error { color: #9c2626; background: #fff0ee; border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; }
+@media(max-width:760px) {
+  .people-page.family-chores-page { padding-inline: 14px; }
+  .family-chore-toolbar { gap: 8px; }
+  .family-chore-date { order: 1; flex-basis: 100%; }
+  .family-chore-toolbar-end { margin-left: auto; }
+  .family-chore-board { grid-template-columns: 1fr; }
+  .family-chores-heading h2 { font-size: 30px; }
+  .family-chores-heading p { font-size: 14px; }
+  .family-chore-editor { padding: 14px; }
+}

@@ -54,6 +54,7 @@ import { createFamilyPasswordRecoveryTables } from './family-password-recovery.m
 import { installPrivateRecoveryPublic, installPrivateRecoveryOperator } from './private-family-password-recovery.mjs'
 import { installPrivateSystemAdministrator } from './private-system-administration.mjs'
 import { installPrivateInvitedOwnerOnboarding } from './private-invited-owner-onboarding.mjs'
+import { installPrivateFamilyChoreHttp } from './private-family-chores-http.mjs'
 import { installPrivateMemberRouteEnforcement } from './family-member-route-enforcement.mjs'
 import { revokeHouseholdMemberAccess } from './household-member-access-revocation.mjs'
 import { readPrivateHomePinPolicy, setPrivateHomePinPolicy } from './private-home-pin-policy.mjs'
@@ -800,6 +801,19 @@ export async function startPrivateHouseholdGateway({
   // Never forward an unknown administrator API to a family backend.
   app.use('/api/admin', (_request, response) =>
     response.status(404).json({ error: 'Not found.' }))
+  // Tasks own a dedicated namespace; never proxy it or enable it for the
+  // narrower pilot, legacy gateway or shared Home. Phase 1 and Home gates
+  // have already checked this request; the handler revalidates current role,
+  // verified linked Person, session, tenant and supervisor before DB access.
+  installPrivateFamilyChoreHttp(app,{
+    enabled:ownerDashboard && phase1OwnerPilotOnly && enforceFamilyMemberPermissions,
+    identityDatabase,trustedHousehold,admitted:admittedBySupervisor,
+    operatorUserIds:independentHouseholdAdministratorUserIds,
+    resolveStorage:householdId=>resolveHouseholdStorage({serverDirectory,storageRoot,householdId}),
+    verifyBinding:householdId=>verifyPrivateBackendBindings(
+      new Map([[householdId,portByHousehold.get(householdId)]]),tokensByHousehold,{requireDirectDenial:true}),
+    parseJson:express.json({limit:'16kb',strict:true}),
+  })
   // This policy must register BEFORE gateway-owned Arney/share endpoints
   // AND the backend proxy. If enabled, unknown API routes fail closed.
   if (enforceFamilyMemberPermissions) {
@@ -1112,6 +1126,7 @@ export async function startPrivateHouseholdGateway({
         linkedPersonName: actor.personId === null ? null :
           calendarDb.prepare('SELECT name FROM people WHERE id=?').get(actor.personId)?.name ?? null,
         allowedActions: actor.permissions,
+        ...(ownerDashboard && phase1OwnerPilotOnly && enforceFamilyMemberPermissions ? {choresEnabled:true} : {}),
         // Return account and People binding atomically from the same verified
         // session; a separate auth-status fetch could observe another login.
         username: request.familyAccount.username, displayName: request.familyAccount.display_name,
@@ -1803,6 +1818,9 @@ export async function startPrivateHouseholdGateway({
       const personId=Number(request.path.split('/').pop())
       const administrator=getHouseholdAdministrator(identityDatabase,household.householdId,request.familyAccount.user_id,{adultCoAdmin:true})
       if(administrator?.membershipRole==='member'&&identityDatabase.prepare(`SELECT 1 FROM family_member_access a JOIN household_memberships m ON m.user_id=a.user_id AND m.household_id=a.household_id JOIN household_registry h ON h.id=a.household_id WHERE h.storage_id=? AND m.role='owner' AND m.disabled=0 AND a.person_id=?`).get(household.householdId,personId))return response.status(403).json({error:'Only the Owner may remove their linked profile.'})
+      if(identityDatabase.prepare(`SELECT 1 FROM family_member_access a JOIN household_memberships m
+        ON m.user_id=a.user_id AND m.household_id=a.household_id JOIN household_registry h ON h.id=a.household_id
+        JOIN family_users u ON u.id=a.user_id WHERE h.storage_id=? AND a.person_id=? AND m.disabled=0 AND u.disabled=0`).get(household.householdId,personId))return response.status(409).json({error:'Unlink this active account in Household & Members before deleting its profile.'})
       if(identityDatabase.prepare('SELECT 1 FROM family_profile_role_presets p JOIN household_registry h ON h.id=p.household_id WHERE h.storage_id=? AND p.person_id=?').get(household.householdId,personId))return response.status(409).json({error:'Clear this People profile role in Household & Members before deleting the profile.'})
     }
     // Media is not covered by the API permission classifier. Non-Owners may
