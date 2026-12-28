@@ -56,7 +56,7 @@ function secureSignupHeaders(_request, response, next) {
   next()
 }
 
-export function installPrivateHouseholdSignup(app, identityDatabase, serverDirectory) {
+export function installPrivateHouseholdSignup(app, identityDatabase, serverDirectory, {adultCoAdmin=false}={}) {
   if (typeof serverDirectory !== 'string' || !path.isAbsolute(serverDirectory)) {
     throw new Error('Private signup needs an explicitly resolved server directory.')
   }
@@ -104,7 +104,7 @@ export function installPrivateHouseholdSignup(app, identityDatabase, serverDirec
       record.count++
       try {
         redeemHouseholdMemberInvitation(identityDatabase, {
-          token, username, displayName, password, now,
+          token, username, displayName, password, now, adultCoAdmin,
         })
         failures.delete(key)
         response.status(201).json({ ok: true, next: '/login' })

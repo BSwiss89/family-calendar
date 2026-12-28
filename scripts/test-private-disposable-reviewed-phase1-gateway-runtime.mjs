@@ -810,6 +810,38 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
   for (const route of ['/api/lists','/api/recipes','/api/meal-plans','/api/meal-plan-items']) {
     assert.equal((await get(route,child.cookie)).response.status,200,route)
   }
+  // Adults share household administration but not the sole Owner identity.
+  const adultAccess=(await get('/api/households/my-member-access',adult.cookie)).content
+  assert.equal(adultAccess.memberType,'adult')
+  for(const action of ['settings.manage','members.invite','permissions.manage','lists.edit','events.delete']) assert.ok(adultAccess.allowedActions.includes(action),action)
+  assert.ok(!adultAccess.allowedActions.includes('ownership.transfer'))
+  assert.equal((await get('/api/households/member-access',adult.cookie)).response.status,403)
+  assert.equal((await settings('/api/households/member-access',adult.cookie)).response.status,403)
+  assert.deepEqual((await get('/api/households/settings-pin',adult.cookie)).content,{pinEnabled:true})
+  assert.equal((await post('/api/households/settings-unlock',{pin:'9999'},adult.cookie)).response.status,403)
+  const adultUnlocked=await post('/api/households/settings-unlock',{pin:'0123'},adult.cookie)
+  assert.equal(adultUnlocked.response.status,200)
+  const adultSettings=(route,method='GET',body,cookie=adult.cookie)=>request(runtime.base,route,{cookie,method,body,headers:{'x-family-settings-visit':adultUnlocked.content.token}})
+  const adultDirectory=await adultSettings('/api/households/member-access')
+  assert.equal(adultDirectory.response.status,200)
+  const ownerMember=adultDirectory.content.members.find(m=>m.memberType==='owner')
+  assert.ok(ownerMember)
+  assert.equal((await adultSettings('/api/households/members')).response.status,200)
+  assert.equal((await adultSettings('/api/households/member-invitations')).response.status,200)
+  assert.equal((await adultSettings('/api/households/member-access','GET',undefined,child.cookie)).response.status,404)
+  assert.equal((await adultSettings('/api/households/member-access','GET',undefined,other)).response.status,403)
+  assert.equal((await adultSettings('/api/households/members/'+ownerMember.userId+'/type','POST',{memberType:'child'})).response.status,403)
+  assert.equal((await adultSettings('/api/households/members/'+ownerMember.userId+'/person','POST',{personId:person.id})).response.status,403)
+  assert.equal((await adultSettings('/api/households/members/'+ownerMember.userId+'/remove','POST',{})).response.status,404)
+  assert.equal((await adultSettings('/api/households/members/'+adult.id+'/permission','POST',{action:'lists.edit',enabled:false})).response.status,403)
+  assert.equal((await get('/api/admin/household-overview',adult.cookie)).response.status,404)
+  const adultLink=await adultSettings('/api/households/member-invitations','POST',{})
+  assert.equal(adultLink.response.status,201)
+  const joined=await post('/api/households/join',{token:adultLink.content.token,username:'adultinvitedmember',displayName:'adultinvitedmember',password})
+  assert.equal(joined.response.status,201)
+  const invitedUser=(await adultSettings('/api/households/member-access')).content.members.find(m=>m.username==='adultinvitedmember')
+  assert.ok(invitedUser);assert.equal(invitedUser.memberType,null)
+  assert.equal((await adultSettings('/api/households/members/'+invitedUser.userId+'/remove','POST',{})).response.status,200)
   const delegation = '/api/households/child-list-addition'
   const grant = {childId:child.id, enabled:true, password}
   const createdList = await post('/api/lists', {name:'Household groceries'}, owner)
@@ -826,10 +858,9 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
   assert.equal((await post('/api/lists',{name:'Denied while adding'},child.cookie)).response.status,403)
   assert.equal((await post(delegation,{...grant,enabled:false},adult.cookie)).response.status,200)
   assert.equal((await addItem()).response.status,403)
-  // Reproduce the real-device report using the Owner's direct permission
-  // controls (rather than the Adult's delegated control).
-  assert.equal((await change(child,'permission',{action:'lists.edit',enabled:false})).response.status,200)
-  assert.equal((await change(child,'permission',{action:'lists.addItems',enabled:true})).response.status,200)
+  // Reproduce the real-device report through the shared, protected Settings.
+  assert.equal((await adultSettings('/api/households/members/'+child.id+'/permission','POST',{action:'lists.edit',enabled:false})).response.status,200)
+  assert.equal((await adultSettings('/api/households/members/'+child.id+'/permission','POST',{action:'lists.addItems',enabled:true})).response.status,200)
   const allowed=(await get('/api/households/my-member-access',child.cookie)).content.allowedActions
   assert.ok(allowed.includes('lists.addItems'));assert.ok(!allowed.includes('lists.edit'))
   assert.equal((await addItem()).response.status,201)
@@ -848,8 +879,11 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
     assert.equal((await request(runtime.base,route,{method,body,cookie:child.cookie})).response.status,403,route)
   }
   assert.deepEqual(await items(),before,'denied child writes must preserve every list item')
-  assert.equal((await change(child,'permission',{action:'lists.addItems',enabled:false})).response.status,200)
+  assert.equal((await adultSettings('/api/households/members/'+child.id+'/permission','POST',{action:'lists.addItems',enabled:false})).response.status,200)
   assert.equal((await addItem()).response.status,403)
+  assert.equal((await adultSettings('/api/households/settings-lock','POST')).response.status,200)
+  assert.equal((await adultSettings('/api/households/member-access')).response.status,403)
+  assert.equal((await settings('/api/households/member-access')).response.status,200)
   assert.equal((await post('/api/lists',{name:'Denied child list'},child.cookie)).response.status,403)
   assert.equal((await post('/api/recipes',{name:'Denied child recipe'},child.cookie)).response.status,403)
   for (const [action,route] of [['lists.view','/api/lists'],['recipes.view','/api/meal-plans']]) {

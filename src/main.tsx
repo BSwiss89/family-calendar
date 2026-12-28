@@ -59,12 +59,12 @@ function CalendarEntry() {
   },[])
   if(entry.kind==='legacy')return <><App/><ArneySettingsEntry/></>
   if(entry.kind==='personal'){
-    const owner=entry.identity.memberType==='owner'
-    return <><App key={entry.identity.accountKey+':'+entry.identity.memberType} personalAccount={entry.identity} protectOwnerSettings={owner}/>{owner&&<ArneySettingsEntry/>}</>
+    const administrator=entry.identity.memberType==='owner'||entry.identity.memberType==='adult'
+    return <><App key={entry.identity.accountKey+':'+entry.identity.memberType} personalAccount={entry.identity} protectOwnerSettings={administrator}/>{administrator&&<ArneySettingsEntry/>}</>
   }
   return <main style={{maxWidth:440,margin:'12vh auto',padding:24}}>
     <h1>Family Calendar</h1>
-    <p>{entry.kind==='loading'?'Checking your household…':entry.kind==='pending'?'Your account is registered. Ask your household Owner to choose your Adult or Child account type, then refresh.':'Your household access could not be verified.'}</p>
+    <p>{entry.kind==='loading'?'Checking your household…':entry.kind==='pending'?'Your account is registered. Ask a household administrator to choose your Adult or Child account type, then refresh.':'Your household access could not be verified.'}</p>
     {entry.kind!=='loading'&&<><button type="button" onClick={()=>location.reload()}>Refresh</button>{' '}<a href="/account">My account</a></>}
   </main>
 }

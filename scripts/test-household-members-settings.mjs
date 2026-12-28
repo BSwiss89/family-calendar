@@ -18,7 +18,7 @@ test('Household & Members remains a Settings destination via mobile Quick Add', 
   assert.match(app, /setPage\('householdMembers'\)/)
 })
 
-test('owner-only member list, one-use invitation and revocation endpoints are authenticated', () => {
+test('administrator member list, one-use invitation and revocation endpoints are authenticated', () => {
   for (const route of [
     "'/api/households'",
     "'/api/households/members'",
@@ -46,8 +46,8 @@ test('bearer invitation is shown only once, on HTTPS and in the current origin f
   assert.doesNotMatch(source, /localStorage|sessionStorage|console\.log/)
 })
 
-test('does not expose privileged invitation actions to normal members', () => {
-  assert.match(source, /household\.role === 'owner' \? \(/)
+test('does not expose privileged invitation actions to non-administrators', () => {
+  assert.match(source, /household\.role === 'owner' \|\| canAdministerHousehold\) \? \(/)
   assert.match(source, /household owner manages invitations and member access/)
   assert.match(source, /setMembers\(\[\]\)/)
   assert.match(source, /setInvitations\(\[\]\)/)
@@ -64,8 +64,9 @@ test('connected families are read-only and distinct from household member invite
 })
 
 
-test('delegated Child list permission belongs in Household & Members, not Lists', () => {
-  assert.match(app, /canManageChildListAddition=\{personalAdult && can\('lists.view'\)\}/)
+test('Child permissions are in common administration, never Lists or a separate delegated panel', () => {
+  assert.match(app, /canAdministerHousehold=\{personalAdministrator\}/)
   assert.doesNotMatch(app, /<ChildListAccess\s*\//)
-  assert.match(source, /canManageChildListAddition && <div className="household-settings-card">\s*<h2>Child permissions<\/h2>\s*<ChildListAccess\s*\/>/)
+  assert.doesNotMatch(source, /<ChildListAccess\s*\//)
+  assert.match(source, /adultCoAdmin=\{canAdministerHousehold\}/)
 })

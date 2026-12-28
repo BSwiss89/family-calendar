@@ -1,7 +1,8 @@
+import { getHouseholdAdministrator } from './household-memberships.mjs'
 // Central identity-only, owner-scoped household roster for the private gateway.
 // Never read calendar People profiles or expose password and session records.
 export function listHouseholdMembers(identityDatabase, {
-  householdId, serverVerifiedOwnerUserId,
+  householdId, serverVerifiedOwnerUserId, adultCoAdmin=false,
 }) {
   if (typeof householdId !== 'string' ||
       !/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(householdId) ||
@@ -9,15 +10,7 @@ export function listHouseholdMembers(identityDatabase, {
       serverVerifiedOwnerUserId < 1) {
     throw new Error('Active household owner permission required.')
   }
-  const owner = identityDatabase.prepare(`
-    SELECT h.id FROM household_registry h
-    JOIN household_memberships m ON m.household_id = h.id
-    JOIN family_users u ON u.id = m.user_id
-    WHERE h.storage_id = ? AND m.user_id = ?
-      AND h.disabled = 0 AND m.disabled = 0
-      AND m.role = 'owner' AND u.disabled = 0
-      AND u.account_kind = 'person'
-  `).get(householdId, serverVerifiedOwnerUserId)
+  const owner = getHouseholdAdministrator(identityDatabase, householdId, serverVerifiedOwnerUserId, {adultCoAdmin})
   if (!owner) throw new Error('Active household owner permission required.')
 
   // Only active human logins: hub/kiosk accounts are a separate future UI.
@@ -31,5 +24,5 @@ export function listHouseholdMembers(identityDatabase, {
       AND u.account_kind = 'person'
     ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END,
       u.display_name COLLATE NOCASE, u.id
-  `).all(owner.id).map(row => ({ ...row }))
+  `).all(owner.householdKey).map(row => ({ ...row }))
 }
