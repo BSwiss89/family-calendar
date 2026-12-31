@@ -992,7 +992,7 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
   try{
     assert.equal(copied.prepare('SELECT title FROM family_chore_series WHERE id=?').get(taskId).title,'Family chore QA')
     assert.equal(copied.prepare('SELECT COUNT(*) AS n FROM family_chore_completion WHERE series_id=? AND occurrence_date=?').get(taskId,taskDay).n,1)
-    assert.equal(copied.prepare('SELECT COUNT(*) AS n FROM family_chore_audit WHERE series_id=?').get(taskId).n,3)
+    assert.deepEqual(copied.prepare('SELECT action FROM family_chore_audit WHERE series_id=? ORDER BY id').all(taskId).map(row=>row.action),['complete','reopen','complete','reopen','complete'])
   }finally{copied.close()}
  }finally{if(!backupStopping)await runtime.shutdown()}
 })
