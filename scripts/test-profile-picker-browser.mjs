@@ -407,7 +407,7 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
         try{
           const page=await ctx.newPage();page.setDefaultTimeout(15000)
           const manager=scenario.role!=='child'
-          let completed=null,created=false
+          let completed=null,siblingCompleted=null,created=false
           const posts=[]
           await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort())
           await page.route(origin+'/api/**',route=>{
@@ -420,10 +420,10 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
             if(url.pathname==='/api/people')return send(people.map(p=>({...p,image:null})))
             if(url.pathname==='/api/family-chores'&&method==='GET'){
               const startDate=url.searchParams.get('startDate')||today,endDate=url.searchParams.get('endDate')||today
-              const rows=[row(1,people[0],today,completed),row(2,people[1],today),row(1,people[0],tomorrow)]
+              const rows=[row(1,people[0],today,completed),{...row(2,people[1],today,siblingCompleted),title:'Pack bag',kind:'routine',dueTime:null,routineSlot:'evening'},row(1,people[0],tomorrow)]
               if(created)rows.push({...row(3,people[0],today),title:'Wash dishes',notes:'',dueTime:null})
               return send({today,range:{startDate,endDate},canManage:manager,people:manager?people:[people[0]],
-                rows:rows.filter(r=>r.date>=startDate&&r.date<=endDate&&(manager||r.assignedPersonId===1))})
+                rows:rows.filter(r=>r.date>=startDate&&r.date<=endDate&&(manager||r.assignedPersonId===1)).map(r=>({...r,canComplete:manager||r.canComplete,canReopen:manager||(r.canComplete&&r.completedAt!==null)}))})
             }
             if(url.pathname.startsWith('/api/family-chores')&&method==='POST'){
               const payload=route.request().postDataJSON()
@@ -433,12 +433,16 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
                 created=true;return send({created:[{seriesId:3,assignedPersonId:1}]},201)
               }
               if(url.pathname==='/api/family-chores/complete'){
-                assert.deepEqual(payload,{seriesId:1,date:today})
-                completed=12345;return send({completed:true})
+                assert.equal(payload.date,today)
+                if(payload.seriesId===2&&manager)siblingCompleted=12345
+                else{assert.equal(payload.seriesId,1);completed=12345}
+                return send({completed:true})
               }
               if(url.pathname==='/api/family-chores/reopen'){
-                assert.deepEqual(payload,{seriesId:1,date:today})
-                completed=null;return send({reopened:true})
+                assert.equal(payload.date,today)
+                if(payload.seriesId===2&&manager)siblingCompleted=null
+                else{assert.equal(payload.seriesId,1);completed=null}
+                return send({reopened:true})
               }
               return send({error:'Denied'},403)
             }
@@ -496,6 +500,12 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
             await form.getByLabel('Fixture Member',{exact:true}).check()
             await form.getByRole('button',{name:'Save chore',exact:true}).click()
             await pageRegion.getByText('Wash dishes',{exact:true}).waitFor()
+            await pageRegion.getByRole('button',{name:'Complete Pack bag',exact:true}).click()
+            await pageRegion.getByRole('button',{name:'Uncheck Pack bag',exact:true}).waitFor()
+            assert.equal(await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).count(),1)
+            await pageRegion.getByRole('button',{name:'Uncheck Pack bag',exact:true}).click()
+            await pageRegion.getByRole('button',{name:'Complete Pack bag',exact:true}).waitFor()
+            assert.equal(posts.length,3)
           }else{
             assert.equal(await pageRegion.getByRole('button',{name:/New Chore|Manage Feed pets/}).count(),0)
             const childPlus=page.getByRole('button',{name:/Tap for Quick Add/})
