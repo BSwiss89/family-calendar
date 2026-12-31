@@ -22,12 +22,45 @@ export class FamilyChoreError extends Error {
 // A complete schema is required once installed. Never silently re-create a
 // partially restored task store or bind it to a different household.
 const CHORE_TABLES = ['family_chore_scope','family_chore_series','family_chore_completion','family_chore_audit']
+const COMPLETION_LEGACY_ACTOR = 'completed_by_person_id INTEGER NOT NULL CHECK(completed_by_person_id=assigned_person_id)'
+const COMPLETION_CURRENT_ACTOR = 'completed_by_person_id INTEGER CHECK(completed_by_person_id IS NULL OR completed_by_person_id>0)'
+function completionSchemaVersion(db) {
+  const sql=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='family_chore_completion'").get()?.sql
+  if(sql?.includes(COMPLETION_LEGACY_ACTOR))return 1
+  if(sql?.includes(COMPLETION_CURRENT_ACTOR))return 2
+  throw new FamilyChoreError('Household completion storage requires reviewed migration.',503)
+}
+export function canManageFamilyChoreCompletion(actor) {
+  return ['owner','adult'].includes(actor?.role) && canFamilyMemberAct(actor,'tasks.manage')
+}
+// Within the caller's existing transaction, preserve every completion and
+// actor before relaxing the old self-only Person constraint. No change to
+// audit history, series, identity, or other household databases.
+function upgradeCompletionActorSchema(db) {
+  if(completionSchemaVersion(db)===2)return
+  const sql=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='family_chore_completion'").get().sql
+  const name='family_chore_completion_actor_upgrade'
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name=?").get(name))throw new FamilyChoreError('Unexpected completion migration table.',503)
+  const replacement=sql.replace(/CREATE TABLE(?: IF NOT EXISTS)? family_chore_completion\b/i,'CREATE TABLE '+name)
+    .replace(COMPLETION_LEGACY_ACTOR,COMPLETION_CURRENT_ACTOR)
+  if(replacement===sql||!replacement.includes('CREATE TABLE '+name))throw new FamilyChoreError('Completion schema migration refused.',503)
+  const columns='household_id,series_id,occurrence_date,assigned_person_id,completed_by_user_id,completed_by_person_id,completed_at'
+  db.exec(replacement)
+  db.exec(`INSERT INTO ${name} (${columns}) SELECT ${columns} FROM family_chore_completion`)
+  const before=db.prepare('SELECT COUNT(*) AS n FROM family_chore_completion').get().n
+  const after=db.prepare('SELECT COUNT(*) AS n FROM '+name).get().n
+  if(before!==after||db.prepare(`SELECT ${columns} FROM family_chore_completion EXCEPT SELECT ${columns} FROM ${name}`).get())
+    throw new FamilyChoreError('Completion migration did not preserve existing rows.',503)
+  db.exec('DROP TABLE family_chore_completion; ALTER TABLE '+name+' RENAME TO family_chore_completion; CREATE INDEX family_chore_completion_date ON family_chore_completion(household_id,occurrence_date);')
+  if(db.prepare('PRAGMA foreign_key_check(family_chore_completion)').all().length)throw new FamilyChoreError('Completion migration integrity check failed.',503)
+}
 export function familyChoreStorageReady(db, householdId) {
   assertHome(householdId)
   const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'family_chore_%'").all().map(row => row.name))
   if (names.size === 0) return false
   if (CHORE_TABLES.some(table => !names.has(table))) throw new FamilyChoreError('Incomplete household task storage.',503)
   assertScope(db,householdId)
+  completionSchemaVersion(db)
   if (!db.prepare('PRAGMA table_info(family_chore_series)').all().some(c=>c.name==='assigned_retired') ||
       db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name IN ('family_chore_retire_deleted_person','family_chore_retire_changed_person_id')").get().n!==2) {
     throw new FamilyChoreError('Household task storage requires reviewed migration.',503)
@@ -108,7 +141,7 @@ export function createFamilyChoreTables(db, householdId) {
         occurrence_date TEXT NOT NULL,
         assigned_person_id INTEGER NOT NULL,
         completed_by_user_id INTEGER NOT NULL CHECK(completed_by_user_id>0),
-        completed_by_person_id INTEGER NOT NULL CHECK(completed_by_person_id=assigned_person_id),
+        completed_by_person_id INTEGER CHECK(completed_by_person_id IS NULL OR completed_by_person_id>0),
         completed_at INTEGER NOT NULL CHECK(completed_at>0),
         PRIMARY KEY(household_id,series_id,occurrence_date),
         FOREIGN KEY(household_id,series_id,assigned_person_id)
@@ -239,13 +272,14 @@ export function createVerifiedFamilyChores(input, draft) {
 }
 
 export function listVerifiedFamilyChores(input, range) {
-  const { db, householdId, actor } = context(input)
+  const { db, householdId, actor, serverVerifiedUserId } = context(input)
   requirePermission(actor, 'tasks.view')
   exactObject(range, ['startDate','endDate'])
   const { startDate, endDate } = range
   const first = dayNumber(startDate), last = dayNumber(endDate)
   if (last < first || last - first >= MAX_WINDOW) throw new FamilyChoreError('Choose a day or a seven-day task window.')
   const manager = canFamilyMemberAct(actor, 'tasks.manage')
+  const managesCompletion=canManageFamilyChoreCompletion(actor)
   if (!manager && !isId(actor.personId)) return []
   const dateFilter = ` WHERE household_id=? AND start_date<=? AND (end_date IS NULL OR end_date>=?)
     AND (stopped_from IS NULL OR stopped_from>?) AND (repeat_rule<>'once' OR start_date>=?)`
@@ -253,10 +287,10 @@ export function listVerifiedFamilyChores(input, range) {
   const args = [householdId,endDate,startDate,startDate,startDate,...(manager?[]:[actor.personId])]
   const series = db.prepare(SERIES_SELECT + dateFilter + filter + (manager?'':' AND assigned_retired=0') + ' ORDER BY id LIMIT 501').all(...args)
   if (series.length > MAX_SERIES) throw new FamilyChoreError('Too many tasks in this window.')
-  const completions = db.prepare(`SELECT series_id AS seriesId, occurrence_date AS date, completed_at AS completedAt
+  const completions = db.prepare(`SELECT series_id AS seriesId, occurrence_date AS date, completed_at AS completedAt, completed_by_user_id AS userId
     FROM family_chore_completion WHERE household_id=? AND occurrence_date BETWEEN ? AND ?` + filter)
     .all(householdId,startDate,endDate,...(manager?[]:[actor.personId]))
-  const byOccurrence = new Map(completions.map(c => [c.seriesId + ':' + c.date,c.completedAt]))
+  const byOccurrence = new Map(completions.map(c => [c.seriesId + ':' + c.date,c]))
   const skipped = new Set(db.prepare("SELECT series_id AS seriesId, occurrence_date AS date FROM family_chore_audit WHERE household_id=? AND action='skip' AND occurrence_date BETWEEN ? AND ?").all(householdId,startDate,endDate).map(r=>r.seriesId+':'+r.date))
   const rows = []
   for (let day = first; day <= last; day++) {
@@ -264,10 +298,13 @@ export function listVerifiedFamilyChores(input, range) {
     for (const s of series) {
       if (!occurrenceExists(s,date)) continue
       const occurrenceKey = s.seriesId + ':' + date
-      const completedAt = byOccurrence.get(occurrenceKey) ?? null
+      const completion=byOccurrence.get(occurrenceKey)
+      const completedAt=completion?.completedAt??null
       if (skipped.has(occurrenceKey) || (s.assignedRetired && completedAt === null)) continue
+      const own=canFamilyMemberAct(actor,'tasks.completeAssigned',{assignedPersonId:s.assignedPersonId})
       rows.push({ ...s, date, completedAt,
-        canComplete: !s.assignedRetired && canFamilyMemberAct(actor,'tasks.completeAssigned',{assignedPersonId:s.assignedPersonId}) })
+        canComplete: !s.assignedRetired && (managesCompletion || own),
+        canReopen: !s.assignedRetired && (managesCompletion || (own && completion?.userId===serverVerifiedUserId)) })
     }
   }
   return rows
@@ -290,6 +327,7 @@ function audit(db, c, seriesId, date, action, now) {
 export function completeVerifiedFamilyChore(input, occurrence) {
   const c = context(input)
   requirePermission(c.actor, 'tasks.view')
+  const manager=canManageFamilyChoreCompletion(c.actor)
   exactObject(occurrence,['seriesId','date'])
   const { seriesId,date } = occurrence
   // The future HTTP caller derives this civil day from trusted household
@@ -298,13 +336,14 @@ export function completeVerifiedFamilyChore(input, occurrence) {
   return transaction(c.db, () => {
     const s = findOccurrence(c.db,c.householdId,seriesId,date)
     if (!person(c.db,s.assignedPersonId)) throw new FamilyChoreError('Assigned task unavailable.',404)
-    requirePermission(c.actor,'tasks.completeAssigned',s.assignedPersonId)
+    if(!manager)requirePermission(c.actor,'tasks.completeAssigned',s.assignedPersonId)
     const existing = c.db.prepare(`SELECT completed_by_user_id AS userId FROM family_chore_completion
       WHERE household_id=? AND series_id=? AND occurrence_date=?`).get(c.householdId,seriesId,date)
     if (existing) {
-      if (existing.userId !== c.serverVerifiedUserId) throw new FamilyChoreError('Assigned task was completed by another account.',409)
+      if (!manager && existing.userId !== c.serverVerifiedUserId) throw new FamilyChoreError('Assigned task was completed by another account.',409)
       return {seriesId,date,completed:true,alreadyCompleted:true}
     }
+    if(manager&&c.actor.personId!==s.assignedPersonId)upgradeCompletionActorSchema(c.db)
     const now = Date.now()
     c.db.prepare(`INSERT INTO family_chore_completion
       (household_id,series_id,occurrence_date,assigned_person_id,completed_by_user_id,completed_by_person_id,completed_at)
@@ -317,7 +356,7 @@ export function completeVerifiedFamilyChore(input, occurrence) {
 export function reopenVerifiedFamilyChore(input, occurrence) {
   const c = context(input)
   requirePermission(c.actor,'tasks.view')
-  const manager=canFamilyMemberAct(c.actor,'tasks.manage')
+  const manager=canManageFamilyChoreCompletion(c.actor)
   exactObject(occurrence,['seriesId','date'])
   const { seriesId,date } = occurrence
   return transaction(c.db, () => {

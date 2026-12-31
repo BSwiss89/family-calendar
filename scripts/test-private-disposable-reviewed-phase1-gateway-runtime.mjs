@@ -868,7 +868,12 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
   assert.equal(childTasks.content.rows[0].canComplete,true)
   assert.equal(childTasks.content.people[0].id,person.id)
   assert.deepEqual((await get(chores,other)).content.rows,[])
-  assert.equal((await post(chores+'/complete',occurrence,owner)).response.status,404)
+  assert.equal((await post(chores+'/complete',occurrence,owner)).content.completed,true)
+  assert.equal((await get(chores,child.cookie)).content.rows[0].canReopen,false)
+  assert.equal((await post(chores+'/reopen',occurrence,child.cookie)).response.status,404)
+  assert.equal((await post(chores+'/reopen',occurrence,adult.cookie)).content.reopened,true)
+  assert.equal((await post(chores+'/complete',occurrence,adult.cookie)).content.completed,true)
+  assert.equal((await post(chores+'/reopen',occurrence,owner)).content.reopened,true)
   assert.equal((await post(chores+'/complete',{...occurrence,actor:'owner'},child.cookie)).response.status,400)
   assert.equal((await request(runtime.base,chores+'/complete',{method:'POST',cookie:child.cookie,body:occurrence,headers:{Origin:'https://different.invalid'}})).response.status,403)
   assert.equal((await post(chores+'/complete',occurrence,child.cookie)).content.alreadyCompleted,false)
@@ -992,7 +997,7 @@ test('restored household dashboard enrolls personal Adult and Child accounts wit
   try{
     assert.equal(copied.prepare('SELECT title FROM family_chore_series WHERE id=?').get(taskId).title,'Family chore QA')
     assert.equal(copied.prepare('SELECT COUNT(*) AS n FROM family_chore_completion WHERE series_id=? AND occurrence_date=?').get(taskId,taskDay).n,1)
-    assert.deepEqual(copied.prepare('SELECT action FROM family_chore_audit WHERE series_id=? ORDER BY id').all(taskId).map(row=>row.action),['complete','reopen','complete','reopen','complete'])
+    assert.deepEqual(copied.prepare('SELECT action FROM family_chore_audit WHERE series_id=? ORDER BY id').all(taskId).map(row=>row.action),['complete','reopen','complete','reopen','complete','reopen','complete','reopen','complete'])
   }finally{copied.close()}
  }finally{if(!backupStopping)await runtime.shutdown()}
 })

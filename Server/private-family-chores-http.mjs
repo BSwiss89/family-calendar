@@ -6,7 +6,7 @@ import { getVerifiedFamilyMemberAuthorization, canFamilyMemberAct } from './fami
 import {
   FamilyChoreError, familyChoreStorageReady, validateFamilyChoreDraft,
   createFamilyChoreTables, createVerifiedFamilyChores, listVerifiedFamilyChores,
-  completeVerifiedFamilyChore, reopenVerifiedFamilyChore, stopVerifiedFamilyChore,
+  completeVerifiedFamilyChore, reopenVerifiedFamilyChore, stopVerifiedFamilyChore, canManageFamilyChoreCompletion,
   editVerifiedFamilyChoreDetails, skipVerifiedFamilyChore,
 } from './private-family-chores.mjs'
 
@@ -98,7 +98,7 @@ export function installPrivateFamilyChoreHttp(app, {
         return response.json({today,range,canManage:manager,people:profiles,
           rows:ready?listVerifiedFamilyChores(context,range):[]})
       }
-      const assignedCompletion=operation===completeVerifiedFamilyChore || (operation===reopenVerifiedFamilyChore && !manager)
+      const assignedCompletion=(operation===completeVerifiedFamilyChore || operation===reopenVerifiedFamilyChore) && !canManageFamilyChoreCompletion(actor)
       if (!assignedCompletion && !manager) throw new FamilyChoreError('This member cannot manage tasks.',403)
       if (assignedCompletion && !actor.permissions.includes('tasks.completeAssigned')) throw new FamilyChoreError('This member cannot complete tasks.',403)
       if (operation===createVerifiedFamilyChores) {

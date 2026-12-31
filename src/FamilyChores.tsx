@@ -9,7 +9,7 @@ type Row = {
   seriesId: number; assignedPersonId: number; assignedName: string; assignedRetired: number
   title: string; notes: string; kind: Kind; startDate: string; endDate: string | null
   repeat: Repeat; weekdaysMask: number; dueTime: string | null; routineSlot: Slot | null
-  stoppedFrom: string | null; date: string; completedAt: number | null; canComplete: boolean
+  stoppedFrom: string | null; date: string; completedAt: number | null; canComplete: boolean; canReopen: boolean
 }
 type Range = { startDate: string; endDate: string }
 type ChoreData = { today: string; range: Range; canManage: boolean; people: Profile[]; rows: Row[] }
@@ -53,7 +53,7 @@ function readData(value: unknown): ChoreData {
      !v.people.every(p=>Number.isSafeInteger(p.id)&&typeof p.name==='string')||
      !v.rows.every(r=>Number.isSafeInteger(r.seriesId)&&Number.isSafeInteger(r.assignedPersonId)&&
        typeof r.title==='string'&&typeof r.assignedName==='string'&&typeof r.notes==='string'&&
-       validDate(r.date)&&['chore','routine'].includes(r.kind)&&typeof r.canComplete==='boolean')) {
+       validDate(r.date)&&['chore','routine'].includes(r.kind)&&typeof r.canComplete==='boolean'&&typeof r.canReopen==='boolean')) {
     throw new Error('Task service returned an invalid response.')
   }
   return v as ChoreData
@@ -221,7 +221,7 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
     const key=row.seriesId+':'+row.date
     const complete=row.completedAt!==null
     const options=mayManage&&!row.assignedRetired
-    const actionable=!!data&&row.date<=data.today&&((canComplete&&row.canComplete)||(complete&&options))
+    const actionable=!!data&&row.date<=data.today&&(canComplete||mayManage)&&(complete?row.canReopen:row.canComplete)
     const timing=row.kind==='routine'?row.routineSlot:row.dueTime?timeText(row.dueTime):null
     const occurrence={seriesId:row.seriesId,date:row.date}
     return <li key={key} className={'family-chore-row'+(complete?' is-complete':'')}>
@@ -240,7 +240,7 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
           onClick={()=>setOpenOptions(value=>value===key?null:key)}>⋯</button>}
       </div>
       {options&&openOptions===key&&<div className="family-chore-row-actions">
-        {complete&&<button type="button" disabled={busy||loading} onClick={()=>void mutate('/reopen',occurrence)}>Reopen</button>}
+        {complete&&row.canReopen&&<button type="button" disabled={busy||loading} onClick={()=>void mutate('/reopen',occurrence)}>Reopen</button>}
         <button type="button" disabled={busy||loading} onClick={()=>openEdit(row)}>Edit details</button>
         {!complete&&<button type="button" className="family-chore-danger" disabled={busy||loading} onClick={()=>{
           if(window.confirm('Remove this occurrence of “'+row.title+'”? Other dates stay unchanged.'))void mutate('/remove',occurrence)
