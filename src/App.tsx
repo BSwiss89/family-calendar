@@ -14185,6 +14185,22 @@ const personEditor = (
 
 const homeListPreview =
   lists.slice(0, 4)
+const directChoreAdd = page === 'chores' && canManageChores
+const hasContextualDesktopAdd =
+  (page === 'calendar' && calendarView === 'month' && can('events.create')) ||
+  (page === 'meals' && mealsView === 'recipes' && editMeals) ||
+  (page === 'lists' && editLists)
+const quickAddLabel = directChoreAdd ? 'Add chore' : personalMember ? 'Tap for Quick Add' : 'Tap for Quick Add; hold to talk to Arney'
+function openPageQuickAdd() {
+  if (consumeCalendarAddLongPress()) return
+  setMobileNavMenuOpen(false)
+  if (directChoreAdd) {
+    setQuickAddOpen(false)
+    setChoreCreateRequested(true)
+  } else {
+    setQuickAddOpen(true)
+  }
+}
 return (
     <main className="calendar-app">
       {/* Keep both inputs mounted so native iPhone file/camera pickers outlive Quick Add. */}
@@ -14468,7 +14484,7 @@ return (
   <button
   type="button"
   className={`mobile-capture-button ${arneyPlusListening ? 'arney-plus-listening' : ''}`}
-  aria-label={personalMember ? "Tap for Quick Add" : "Tap for Quick Add; hold to talk to Arney"}
+  aria-label={quickAddLabel}
   aria-pressed={arneyPlusListening}
   style={{ touchAction: 'none' }}
   onPointerDown={personalMember ? undefined : startCalendarAddHold}
@@ -14477,18 +14493,26 @@ return (
   onContextMenu={(event) => {
     event.preventDefault()
   }}
-  onClick={() => {
-    if (consumeCalendarAddLongPress()) {
-      return
-    }
-
-    setMobileNavMenuOpen(false)
-    setQuickAddOpen(true)
-  }}
+  onClick={openPageQuickAdd}
 >
   {arneyPlusListening ? '🎙' : '+'}
 </button>
 </div>
+{personalAccount && !hasContextualDesktopAdd && createPortal(
+  <button
+    type="button"
+    className="calendar-floating-add desktop-quick-add"
+    aria-label={quickAddLabel}
+    aria-pressed={arneyPlusListening}
+    onPointerDown={personalMember ? undefined : startCalendarAddHold}
+    onPointerUp={personalMember ? undefined : cancelCalendarAddHold}
+    onPointerCancel={personalMember ? undefined : abortCalendarAddHold}
+    onContextMenu={event => event.preventDefault()}
+    onClick={openPageQuickAdd}
+  >
+    <span className="calendar-floating-add-plus">{arneyPlusListening ? '🎙' : '+'}</span>
+  </button>, document.body
+)}
 
 {aiCommandOpen &&
   createPortal(

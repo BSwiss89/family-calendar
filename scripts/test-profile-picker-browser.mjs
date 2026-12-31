@@ -436,7 +436,8 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
                 assert.deepEqual(payload,{seriesId:1,date:today})
                 completed=12345;return send({completed:true})
               }
-              if(url.pathname==='/api/family-chores/reopen'&&manager){
+              if(url.pathname==='/api/family-chores/reopen'){
+                assert.deepEqual(payload,{seriesId:1,date:today})
                 completed=null;return send({reopened:true})
               }
               return send({error:'Denied'},403)
@@ -460,13 +461,34 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
               await page.getByRole('button',{name:/Open page menu/}).tap()
               await page.getByRole('dialog',{name:'Choose a page'}).getByRole('button',{name:'Chores',exact:true}).tap()
             }
-          }else await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Chores',exact:true}).click()
+          }else{
+            const nav=page.getByRole('navigation',{name:'Main navigation'})
+            const visiblePlus=page.locator('.calendar-floating-add:not(.calendar-floating-add-in-popup):visible')
+            const homePlus=page.locator('.desktop-quick-add:visible')
+            await homePlus.waitFor()
+            const homeBox=await homePlus.boundingBox()
+            assert.ok(homeBox&&homeBox.x+homeBox.width>=1200&&homeBox.y+homeBox.height>=820,'Home plus must be in the bottom right')
+            for(const label of ['Calendar','Meals','Lists','People','Invitations','Chores']){
+              await nav.getByRole('button',{name:new RegExp(label+'$')}).click()
+              await visiblePlus.first().waitFor()
+              assert.equal(await visiblePlus.count(),1,label+' must have exactly one visible desktop plus')
+              const box=await visiblePlus.first().boundingBox()
+              assert.ok(box&&Math.abs(box.x-homeBox.x)<2&&Math.abs(box.y-homeBox.y)<2,label+' must keep the same desktop plus position')
+            }
+          }
           const pageRegion=page.getByRole('region',{name:'Family chores'})
           await pageRegion.getByRole('heading',{name:'Chores',exact:true}).waitFor()
           await pageRegion.getByRole('heading',{name:'Fixture Member',exact:true}).waitFor()
           assert.equal(await pageRegion.getByRole('heading',{name:'Fixture Sibling',exact:true}).count(),manager?1:0)
           if(manager){
-            if(!scenario.mobile)await pageRegion.getByRole('button',{name:/New Chore/}).click()
+            const add=page.getByRole('button',{name:'Add chore',exact:true})
+            await add.waitFor()
+            assert.equal(await pageRegion.getByRole('button',{name:/New Chore/}).count(),0)
+            if(scenario.mobile){
+              // Cancel the editor opened by global Quick Add, then exercise the contextual mobile plus.
+              await pageRegion.getByRole('form',{name:'New chore'}).getByRole('button',{name:'Cancel',exact:true}).click()
+            }
+            await add.click()
             const form=pageRegion.getByRole('form',{name:'New chore'})
             await form.waitFor()
             await form.getByLabel('Title',{exact:true}).fill('Wash dishes')
@@ -476,9 +498,21 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
             await pageRegion.getByText('Wash dishes',{exact:true}).waitFor()
           }else{
             assert.equal(await pageRegion.getByRole('button',{name:/New Chore|Manage Feed pets/}).count(),0)
+            const childPlus=page.getByRole('button',{name:/Tap for Quick Add/})
+            await childPlus.tap()
+            const childQuick=page.getByRole('dialog',{name:'Quick Add actions'})
+            await childQuick.waitFor()
+            assert.equal(await childQuick.getByRole('button',{name:/Add Chore/}).count(),0)
+            await page.locator('.quick-add-overlay').tap({position:{x:8,y:8}})
             await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).tap()
             await pageRegion.getByText('Completed',{exact:true}).waitFor()
             assert.equal(posts.length,1)
+            await pageRegion.getByRole('button',{name:'Uncheck Feed pets',exact:true}).tap()
+            await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).waitFor()
+            assert.equal(posts.length,2)
+            await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).tap()
+            await pageRegion.getByText('Completed',{exact:true}).waitFor()
+            assert.equal(posts.length,3)
             await pageRegion.getByRole('button',{name:'Week',exact:true}).tap()
             await pageRegion.getByRole('heading',{name:/Mon.*Dec.*28/}).waitFor()
             assert.equal(await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).count(),0)

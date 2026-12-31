@@ -317,11 +317,18 @@ export function completeVerifiedFamilyChore(input, occurrence) {
 export function reopenVerifiedFamilyChore(input, occurrence) {
   const c = context(input)
   requirePermission(c.actor,'tasks.view')
-  requirePermission(c.actor,'tasks.manage')
+  const manager=canFamilyMemberAct(c.actor,'tasks.manage')
   exactObject(occurrence,['seriesId','date'])
   const { seriesId,date } = occurrence
   return transaction(c.db, () => {
-    findOccurrence(c.db,c.householdId,seriesId,date)
+    const task=findOccurrence(c.db,c.householdId,seriesId,date)
+    if(!manager){
+      if(!person(c.db,task.assignedPersonId))throw new FamilyChoreError('Assigned task unavailable.',404)
+      requirePermission(c.actor,'tasks.completeAssigned',task.assignedPersonId)
+      const completion=c.db.prepare(`SELECT completed_by_user_id AS userId FROM family_chore_completion
+        WHERE household_id=? AND series_id=? AND occurrence_date=?`).get(c.householdId,seriesId,date)
+      if(completion&&completion.userId!==c.serverVerifiedUserId)throw new FamilyChoreError('Assigned task unavailable.',404)
+    }
     const changed = c.db.prepare(`DELETE FROM family_chore_completion
       WHERE household_id=? AND series_id=? AND occurrence_date=?`).run(c.householdId,seriesId,date)
     if (changed.changes) audit(c.db,c,seriesId,date,'reopen',Date.now())
