@@ -130,13 +130,14 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
   },[canManage])
   useEffect(()=>{
     if(!createRequested)return
-    if(!canManage||(!loading&&data&&!mayManage)){onCreateConsumed();return}
-    if(data&&mayManage){
-      setEditor({mode:'create',draft:emptyDraft(data.today)})
+    if(!canManage||editor||(!loading&&(!data||!mayManage))){onCreateConsumed();return}
+    if(data&&mayManage&&!busy){
+      setEditor({mode:'create',draft:emptyDraft(anchor??data.today)})
       setEditorError('')
+      setOpenOptions(null)
       onCreateConsumed()
     }
-  },[createRequested,canManage,data,mayManage,loading,onCreateConsumed])
+  },[createRequested,canManage,data,mayManage,loading,busy,editor,anchor,onCreateConsumed])
   useEffect(()=>{
     if(editor&&editorRef.current){
       editorRef.current.scrollIntoView({block:'nearest',behavior:'auto'})
@@ -145,12 +146,6 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
   // Only opening/switching editor mode: never steal focus as someone types.
   },[editor?.mode])
 
-  function openCreate() {
-    if(!data||!mayManage)return
-    setEditor({mode:'create',draft:emptyDraft(anchor??data.today)})
-    setEditorError('')
-    setOpenOptions(null)
-  }
   function openEdit(row:Row){
     if(!mayManage)return
     setEditor({mode:'edit',row,title:row.title,notes:row.notes});setEditorError('');setOpenOptions(null)
@@ -225,14 +220,14 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
   function renderRow(row:Row){
     const key=row.seriesId+':'+row.date
     const complete=row.completedAt!==null
-    const actionable=canComplete&&row.canComplete&&!complete&&!!data&&row.date<=data.today
     const options=mayManage&&!row.assignedRetired
+    const actionable=!!data&&row.date<=data.today&&((canComplete&&row.canComplete)||(complete&&options))
     const timing=row.kind==='routine'?row.routineSlot:row.dueTime?timeText(row.dueTime):null
     const occurrence={seriesId:row.seriesId,date:row.date}
     return <li key={key} className={'family-chore-row'+(complete?' is-complete':'')}>
       <div className="family-chore-row-main">
-        {actionable?<button type="button" className="family-chore-check" aria-label={'Complete '+row.title} disabled={busy||loading}
-          onClick={()=>void mutate('/complete',occurrence)}><span aria-hidden="true">✓</span></button>:
+        {actionable?<button type="button" className={'family-chore-check'+(complete?' done':'')} aria-label={(complete?'Uncheck ':'Complete ')+row.title} aria-pressed={complete} disabled={busy||loading}
+          onClick={()=>void mutate(complete?'/reopen':'/complete',occurrence)}><span aria-hidden="true">✓</span></button>:
           <span aria-label={complete?'Completed':'Not completed'} role="img" className={'family-chore-status'+(complete?' done':'')}>{complete?'✓':''}</span>}
         <div className="family-chore-description">
           <strong>{row.title}</strong>
@@ -262,7 +257,6 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
   return <section className="people-page family-chores-page" aria-label="Family chores">
     <header className="family-chores-heading">
       <div><h2>Chores</h2><p>Family tasks and routines</p></div>
-      {mayManage&&<button type="button" className="family-chore-primary" disabled={busy||loading} onClick={openCreate}>+ New Chore</button>}
     </header>
     <div className="family-chore-toolbar">
       <div className="family-chore-view" aria-label="Chore view">

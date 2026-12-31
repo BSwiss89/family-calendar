@@ -62,6 +62,8 @@
 .family-chores-page .family-chore-check { border-color: #305ca8; color: #285db8; }
 .family-chore-check span { opacity: .4; }
 .family-chore-check:hover { background: #e6f0ff; }
+.family-chores-page .family-chore-check.done { background: #e0f2e8; color: #256648; border-color: #b1d9c4; }
+.family-chore-check.done span { opacity: 1; }
 .family-chore-status { background: #f3f5f7; color: #8d99aa; }
 .family-chore-status.done { background: #e0f2e8; color: #256648; border-color: #b1d9c4; }
 .family-chore-description { flex: 1; min-width: 0; padding-top: 3px; }

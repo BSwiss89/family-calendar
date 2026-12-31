@@ -98,8 +98,9 @@ export function installPrivateFamilyChoreHttp(app, {
         return response.json({today,range,canManage:manager,people:profiles,
           rows:ready?listVerifiedFamilyChores(context,range):[]})
       }
-      if (operation!==completeVerifiedFamilyChore && !manager) throw new FamilyChoreError('This member cannot manage tasks.',403)
-      if (operation===completeVerifiedFamilyChore && !actor.permissions.includes('tasks.completeAssigned')) throw new FamilyChoreError('This member cannot complete tasks.',403)
+      const assignedCompletion=operation===completeVerifiedFamilyChore || (operation===reopenVerifiedFamilyChore && !manager)
+      if (!assignedCompletion && !manager) throw new FamilyChoreError('This member cannot manage tasks.',403)
+      if (assignedCompletion && !actor.permissions.includes('tasks.completeAssigned')) throw new FamilyChoreError('This member cannot complete tasks.',403)
       if (operation===createVerifiedFamilyChores) {
         const draft=validateFamilyChoreDraft(request.body)
         for (const id of draft.assignedPersonIds) {
@@ -115,7 +116,7 @@ export function installPrivateFamilyChoreHttp(app, {
         return response.json(operation(context,request.body))
       } catch(error) {
         // Do not reveal whether guessed series IDs belong to another Person.
-        if(operation===completeVerifiedFamilyChore && error instanceof FamilyChoreError &&
+        if(assignedCompletion && error instanceof FamilyChoreError &&
             [403,404].includes(error.status)) throw new FamilyChoreError('Assigned task unavailable.',404)
         throw error
       }
