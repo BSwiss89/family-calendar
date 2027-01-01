@@ -523,6 +523,10 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
         const moved=await weatherTile.evaluate(el=>[el.style.gridColumn,el.style.gridRow])
         assert.equal(moved[0],`8 / span ${originalSpan[0]}`,'Drop freely across other columns')
         assert.equal(moved[1],`4 / span ${originalSpan[1]}`,'Drop freely across other rows')
+        const skinnyHandle=grid.getByRole('button',{name:'Resize notes widget'})
+        await skinnyHandle.focus()
+        for(let step=0;step<24;step++)await skinnyHandle.press('ArrowLeft')
+        assert.match(await notes.evaluate(el=>el.style.gridColumn),/span 3$/,'Desktop Notes can shrink to a narrow column')
         const movedFit=await verifyFit(6)
         for(let i=0;i<movedFit.tiles.length;i++)for(let j=i+1;j<movedFit.tiles.length;j++){const a=movedFit.tiles[i],b=movedFit.tiles[j];assert.ok(a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1,'Moved tiles do not overlap')}
         await page.getByRole('button',{name:'Done Editing',exact:true}).click()
