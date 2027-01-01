@@ -408,6 +408,8 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
           const page=await ctx.newPage();page.setDefaultTimeout(15000)
           const manager=scenario.role!=='child'
           let completed=null,siblingCompleted=null,created=false,futureEdited=false
+          let extraProfiles=scenario.mobile?[]:[{id:3,name:'Fixture Adult',color:'#f2a15b'},{id:4,name:'Fixture Fourth',color:'#a575b7'}]
+          const layoutPeople=()=>[...people,...extraProfiles]
           const posts=[]
           await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort())
           await page.route(origin+'/api/**',route=>{
@@ -417,12 +419,12 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
             if(url.pathname==='/api/households')return send({households:[{householdId:'fixture-home',displayName:'Fixture Household',role:manager?'owner':'member'}],selectedHouseholdId:'fixture-home'})
             if(url.pathname==='/api/households/settings-pin')return send({pinEnabled:false})
             if(url.pathname==='/api/households/settings-lock')return send({ok:true})
-            if(url.pathname==='/api/people')return send(people.map(p=>({...p,image:null})))
+            if(url.pathname==='/api/people')return send(layoutPeople().map(p=>({...p,image:null})))
             if(url.pathname==='/api/family-chores'&&method==='GET'){
               const startDate=url.searchParams.get('startDate')||today,endDate=url.searchParams.get('endDate')||today
               const rows=[{...row(1,people[0],today,completed),stoppedFrom:futureEdited?tomorrow:null},{...row(2,people[1],today,siblingCompleted),title:'Pack bag',kind:'routine',dueTime:null,routineSlot:'evening'},futureEdited?{...row(4,people[1],tomorrow),title:'Refill bowls',repeat:'weekly',weekdaysMask:2,startDate:tomorrow}:row(1,people[0],tomorrow)]
               if(created)rows.push({...row(3,people[0],today),title:'Wash dishes',notes:'',dueTime:null})
-              return send({today,range:{startDate,endDate},canManage:manager,people:manager?people:[people[0]],
+              return send({today,range:{startDate,endDate},canManage:manager,people:manager?layoutPeople():[people[0]],
                 rows:rows.filter(r=>r.date>=startDate&&r.date<=endDate&&(manager||r.assignedPersonId===1)).map(r=>({...r,canComplete:manager||r.canComplete,canReopen:manager||(r.canComplete&&r.completedAt!==null)}))})
             }
             if(url.pathname.startsWith('/api/family-chores')&&method==='POST'){
@@ -478,6 +480,12 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
           }else{
             const nav=page.getByRole('navigation',{name:'Main navigation'})
             const visiblePlus=page.locator('.calendar-floating-add:not(.calendar-floating-add-in-popup):visible')
+            const navStats=await nav.evaluate(el=>({width:el.getBoundingClientRect().width,client:el.clientWidth,scroll:el.scrollWidth,
+              glyph:parseFloat(getComputedStyle(el.querySelector('.sidebar-nav-icon')).fontSize),
+              label:parseFloat(getComputedStyle(el.querySelector('.sidebar-nav-button')).fontSize)}))
+            assert.equal(navStats.width,84,'Desktop navigation rail must retain its original width')
+            assert.ok(navStats.glyph>=23&&navStats.label>=12,'Navigation glyphs and labels fill the existing rail more')
+            assert.ok(navStats.scroll<=navStats.client+1,'Larger navigation labels must not overflow the rail')
             const homePlus=page.locator('.desktop-quick-add:visible')
             await homePlus.waitFor()
             const homeBox=await homePlus.boundingBox()
@@ -495,6 +503,29 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
           await pageRegion.getByRole('heading',{name:'Fixture Member',exact:true}).waitFor()
           assert.equal(await pageRegion.getByRole('heading',{name:'Fixture Sibling',exact:true}).count(),manager?1:0)
           if(manager){
+            if(!scenario.mobile){
+              const board=page.locator('.family-chore-board')
+              const cards=board.locator('.family-chore-person')
+              async function assertFullBoard(count){
+                await cards.nth(count-1).waitFor()
+                assert.equal(await cards.count(),count)
+                const layout=await board.evaluate(el=>({board:el.getBoundingClientRect().toJSON(),
+                  viewport:{width:innerWidth,height:innerHeight},cards:[...el.querySelectorAll('.family-chore-person')].map(card=>card.getBoundingClientRect().toJSON())}))
+                assert.ok(layout.board.width>=layout.viewport.width-195,'Board spans the desktop content instead of being centered and capped')
+                assert.ok(layout.board.bottom>=layout.viewport.height-65,'Board fills the available vertical space')
+                assert.ok(layout.cards.every(card=>Math.abs(card.top-layout.cards[0].top)<1&&card.width>=140&&card.height>=480),'All household lanes fit a single row with readable, full-height cards')
+                assert.ok(layout.cards.every(card=>Math.abs(card.width-layout.cards[0].width)<2),'Family lanes have equal widths')
+                return layout.cards[0].width
+              }
+              const fourWidth=await assertFullBoard(4)
+              await page.setViewportSize({width:1920,height:1080})
+              assert.ok(await assertFullBoard(4)>fourWidth,'Four lanes grow across a wide mounted display instead of a fixed-width board')
+              await page.setViewportSize({width:1280,height:900})
+              extraProfiles=[...extraProfiles,{id:5,name:'Fixture Fifth',color:'#84aaba'},{id:6,name:'Fixture Sixth',color:'#b8c44e'},{id:7,name:'Fixture Seventh',color:'#55888e'}]
+              await pageRegion.getByRole('button',{name:'Refresh',exact:true}).click()
+              const sevenWidth=await assertFullBoard(7)
+              assert.ok(sevenWidth<fourWidth,'Columns shrink only to fit more people')
+            }
             const add=page.getByRole('button',{name:'Add chore',exact:true})
             await add.waitFor()
             assert.equal(await pageRegion.getByRole('button',{name:/New Chore/}).count(),0)
