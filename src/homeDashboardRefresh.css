@@ -30,13 +30,13 @@
   .calendar-app > .home-dashboard .home-dashboard-heading { flex:0 0 auto; margin:0 0 10px; }
   .home-widget-grid.home-widget-grid-desktop {
     flex:1 1 0; min-height:0; width:100%; height:auto;
-    grid-template-columns:repeat(12,minmax(0,1fr));
-    grid-template-rows:repeat(var(--home-grid-rows,6),minmax(0,1fr));
-    grid-auto-rows:minmax(0,1fr); grid-auto-flow:row; gap:8px; padding:0; overflow:hidden;
+    grid-template-columns:repeat(var(--home-grid-columns,24),minmax(0,1fr));
+    grid-template-rows:repeat(var(--home-grid-rows,24),minmax(0,1fr));
+    grid-auto-rows:minmax(0,1fr); grid-auto-flow:row; gap:0; padding:0; overflow:hidden;
   }
-  .home-widget-grid.home-widget-grid-desktop > .home-widget { min-height:0; min-width:0; height:100%; max-height:100%; overflow:auto; }
+  .home-widget-grid.home-widget-grid-desktop > .home-widget { box-sizing:border-box; min-height:0; min-width:0; height:auto; max-height:100%; margin:4px; align-self:stretch; overflow:auto; }
   .home-widget-grid.home-widget-grid-desktop > .home-widget:not(.home-widget-weather) { padding:12px 14px 14px; }
-  .home-widget-grid.home-widget-grid-desktop.home-widget-grid-editing > .home-widget:not(.home-widget-weather) { padding-top:78px; }
+  .home-widget-grid.home-widget-grid-desktop.home-widget-grid-editing > .home-widget:not(.home-widget-weather) { padding-top:38px; }
   .home-widget-grid.home-widget-grid-desktop .home-widget-heading { margin-bottom:8px; }
   .home-widget-grid.home-widget-grid-desktop .home-widget-heading span { font-size:clamp(15px,1.3vw,20px); }
   .home-widget-grid.home-widget-grid-desktop .home-widget-empty { min-height:0; padding:14px; font-size:14px; }
@@ -47,29 +47,45 @@
   @media (max-height:680px) {
     .home-dashboard-heading h1 { font-size:26px; }
     .home-dashboard-heading p { font-size:12px; }
-    .home-widget-grid.home-widget-grid-desktop { gap:5px; }
+    .home-widget-grid.home-widget-grid-desktop > .home-widget { margin:3px; }
     .home-customization-bar { padding:4px; margin-bottom:5px; }
   }
 }
 
-/* Warm, raised paper for the daily scratchpad. No change to the note's
-   server day, revision, save/share controls, readability or permissions. */
+/* A sheet of genuine-looking sticky paper: a shaded adhesive edge,
+   square paper corners, a soft lifted shadow and a turned-up bottom tip.
+   The note itself always retains the existing ephemeral data behavior. */
 .home-widget-grid > .home-widget-notes {
-  position:relative; background:linear-gradient(145deg,#fff6bf 0%,#ffe99d 100%);
-  border:1px solid #e6c96c; border-radius:8px 8px 16px 8px;
-  box-shadow:0 5px 9px #49371b26,0 12px 21px #5f4b2429;
+  position:relative; background:linear-gradient(180deg,#efc64e 0%,#f5d261 8%,#ffe58b 24%,#ffe47e 100%);
+  border:0; border-radius:1px 1px 9px 1px;
+  box-shadow:2px 3px 3px #503c1838,4px 9px 13px #503c1840,0 1px 0 #d2a831;
 }
 .home-widget-grid:not(.home-widget-grid-editing) > .home-widget-notes::after {
-  content:''; position:absolute; bottom:0; right:0; width:20px; height:20px; pointer-events:none;
-  background:linear-gradient(135deg,#e3c16a 0%,#fff2b1 52%,transparent 54%);
-  border-radius:0 0 14px 0;
+  content:''; position:absolute; bottom:0; right:0; width:clamp(22px,13%,56px); aspect-ratio:1; pointer-events:none;
+  background:linear-gradient(137deg,#e8bb47 0%,#f3ca58 32%,#fff1ab 56%,#d39c28 88%);
+  clip-path:polygon(0 100%,56% 87%,82% 57%,100% 0,100% 100%);
+  filter:drop-shadow(-4px -3px 3px #7a5b343d); border-radius:72% 0 8px 0;
 }
 .home-widget-notes .home-widget-heading span { color:#594317; }
-.home-widget-notes .family-daily-notes textarea { background:transparent; border:0; border-radius:4px; color:#41361f; box-shadow:none; }
+.home-widget-notes .family-daily-notes textarea { background:transparent; border:0; border-radius:0; color:#41361f; box-shadow:none; }
 .home-widget-notes .family-daily-notes textarea[readonly] { opacity:1; }
 .home-widget-notes .family-daily-notes textarea::placeholder { color:#8a7845; }
-.home-widget-notes .family-daily-notes-message { background:#fff5c8; color:#64532c; }
+.home-widget-notes .family-daily-notes-message { background:#ffe899; color:#64532c; }
 
+/* The corner is an independent pointer target, never the reorder grip. */
+.home-widget-grid.home-widget-grid-desktop .home-widget-corner-resize {
+  position:absolute; right:3px; bottom:3px; z-index:40; width:34px; height:34px;
+  display:grid; place-items:center; border:1px solid var(--fc-widget-border,#8a7a65); border-radius:8px;
+  background:var(--fc-surface,#fffdf8); color:var(--fc-ink,#40382f);
+  touch-action:none; cursor:nwse-resize; pointer-events:auto; padding:0;
+  box-shadow:0 2px 5px #0003;
+}
+.home-widget-corner-resize span {
+  display:block; width:15px; height:15px;
+  background:linear-gradient(135deg,transparent 0 45%,currentColor 45% 53%,transparent 53% 67%,currentColor 67% 75%,transparent 75% 89%,currentColor 89% 97%,transparent 97%);
+}
+.home-widget-corner-resize:focus-visible { outline:3px solid #3467a4; outline-offset:1px; }
+.home-widget-grid-editing .home-widget-corner-resize:active { background:var(--fc-raised); }
 .home-widget-grid > .home-widget-weather .home-weather-art-panel > .home-weather-artwork.weather-scene-art {
   position:absolute; inset:0; width:100%; height:100%; max-width:none; margin:0;
   transform:none; overflow:hidden; pointer-events:none;
