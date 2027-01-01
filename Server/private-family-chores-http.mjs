@@ -92,9 +92,9 @@ export function installPrivateFamilyChoreHttp(app, {
         }
         const days=(parse(range.endDate)-parse(range.startDate))/86400000
         if(days<0||days>6)throw new FamilyChoreError('Choose a day or a seven-day task window.')
-        const profiles=manager
-          ?db.prepare('SELECT id,name,color FROM people ORDER BY sort_order,id').all()
-          :actor.personId===null?[]:db.prepare('SELECT id,name,color FROM people WHERE id=?').all(actor.personId)
+        // Household task viewing includes all current People, even for an
+        // unlinked or read-only member. Mutations still enforce role/grants.
+        const profiles=db.prepare('SELECT id,name,color,image FROM people ORDER BY sort_order,id').all()
         // Read-only even for an empty household; no DDL on browsing.
         return response.json({today,range,canManage:manager,people:profiles,
           rows:ready?listVerifiedFamilyChores(context,range):[]})

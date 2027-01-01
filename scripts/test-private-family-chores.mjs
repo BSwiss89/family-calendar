@@ -114,7 +114,7 @@ test('explicit additive calendar schema remains off until called and is scoped t
   assert.equal(requiredFamilyMemberActions('GET','/api/family-chores'),null)
 })
 
-test('Owner and Adult can assign separate daily chores to several profiles; Child sees only own',t=>{
+test('Owner and Adult assign tasks; Child sees the whole household but acts only on own',t=>{
   const x=fixture(t);install(x)
   // Adult overrides from the former restricted model cannot reduce their
   // reviewed co-administrator authority.
@@ -125,10 +125,11 @@ test('Owner and Adult can assign separate daily chores to several profiles; Chil
   assert.equal(listVerifiedFamilyChores(x.a(x.ownerA),day(today)).length,3)
   assert.equal(listVerifiedFamilyChores(x.a(x.adultA),day(today)).length,3)
   const childRows=listVerifiedFamilyChores(x.a(x.childA),day(today))
-  assert.equal(childRows.length,1)
-  assert.equal(childRows[0].assignedPersonId,12)
-  assert.equal(childRows[0].title,'Feed the pets')
-  assert.equal(childRows[0].canComplete,true)
+  assert.equal(childRows.length,3)
+  assert.deepEqual(childRows.map(r=>r.assignedPersonId),[11,12,13])
+  assert.ok(childRows.every(r=>r.title==='Feed the pets'))
+  assert.deepEqual(childRows.map(r=>r.canComplete),[false,true,false])
+  assert.ok(childRows.filter(r=>r.assignedPersonId!==12).every(r=>!r.canReopen))
   assert.equal(listVerifiedFamilyChores(x.a(x.ownerA),day(today)).find(r=>r.assignedPersonId===12).canComplete,true)
   assert.throws(()=>createVerifiedFamilyChores(x.a(x.childA),daily),/cannot perform/)
 })
@@ -273,7 +274,8 @@ test('revocation of completion or viewing, stale membership, deleted or unlinked
   x.identity.prepare('UPDATE household_memberships SET disabled=0 WHERE user_id=?').run(x.childA)
   setFamilyMemberPersonLink(x.identity,{householdId:'family-a',serverVerifiedOwnerUserId:x.ownerA,
     targetUserId:x.childA,personId:null,householdDatabase:x.familyA})
-  assert.deepEqual(listVerifiedFamilyChores(x.a(x.childA),day(today)),[])
+  const unlinkedRows=listVerifiedFamilyChores(x.a(x.childA),day(today))
+  assert.equal(unlinkedRows.length,1);assert.equal(unlinkedRows[0].canComplete,false)
   assert.throws(()=>completeVerifiedFamilyChore(x.a(x.childA),occurrence),/cannot perform/)
   setFamilyMemberPersonLink(x.identity,{householdId:'family-a',serverVerifiedOwnerUserId:x.ownerA,
     targetUserId:x.childA,personId:12,householdDatabase:x.familyA})
@@ -350,7 +352,8 @@ test('edit future recurring assignments atomically preserves prior completion, o
   assert.ok(next.find(r=>r.seriesId===sibling.seriesId))
   assert.equal(next.filter(r=>r.seriesId===child.seriesId).length,0)
   assert.deepEqual(next.filter(r=>r.title==='Evening routine').map(r=>[r.assignedPersonId,r.completedAt,r.routineSlot]),[[11,null,'evening'],[13,null,'evening']])
-  assert.equal(listVerifiedFamilyChores(x.a(x.childA),day(tomorrow)).length,0)
+  const childFuture=listVerifiedFamilyChores(x.a(x.childA),day(tomorrow))
+  assert.equal(childFuture.length,3);assert.ok(childFuture.every(r=>!r.canComplete&&!r.canReopen))
   assert.equal(listVerifiedFamilyChores(x.a(x.ownerA),day('2026-12-29')).filter(r=>r.title==='Evening routine').length,0)
   assert.throws(()=>replaceVerifiedFamilyChoreFuture(x.a(x.ownerA),request),/Future repeats unavailable/)
   assert.equal(count(x.familyA,'family_chore_series'),4)
@@ -418,7 +421,7 @@ test('task HTTP handler revalidates session, scope, permissions and supervisor; 
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'fc-chore-http-'))
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
   for(const [db,slug] of [[x.familyA,'family-a'],[x.familyB,'family-b']]){
-    db.exec("ALTER TABLE people ADD COLUMN color TEXT NOT NULL DEFAULT '#123456'; ALTER TABLE people ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;")
+    db.exec("ALTER TABLE people ADD COLUMN color TEXT NOT NULL DEFAULT '#123456'; ALTER TABLE people ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0; ALTER TABLE people ADD COLUMN image TEXT;")
     db.prepare('VACUUM INTO ?').run(path.join(root,slug+'.db'))
   }
   x.identity.exec('CREATE TABLE private_home_kiosk_sessions(session_id INTEGER PRIMARY KEY)')
@@ -457,7 +460,9 @@ test('task HTTP handler revalidates session, scope, permissions and supervisor; 
   assert.equal(created.code,201);assert.equal(dbHas('family-a'),true);assert.equal(dbHas('family-b'),false)
   const [child,adult]=created.data.created
   assert.equal((await call(x.ownerA,'GET',api)).data.rows.length,2)
-  assert.equal((await call(x.childA,'GET',api)).data.rows.length,1)
+  const familyView=(await call(x.childA,'GET',api)).data
+  assert.equal(familyView.rows.length,2);assert.equal(familyView.people.length,3)
+  assert.deepEqual(familyView.rows.map(r=>r.canComplete),[true,false]);assert.equal(familyView.rows[1].canReopen,false)
   assert.equal((await call(x.ownerB,'GET',api)).data.rows.length,0)
   assert.equal((await call(x.outsider,'GET',api)).code,403)
   assert.equal((await call(x.childA,'POST',api+'/complete',{seriesId:adult.seriesId,date})).code,404)
@@ -480,7 +485,8 @@ test('task HTTP handler revalidates session, scope, permissions and supervisor; 
   assert.equal(replaced.code,200);assert.equal(replaced.data.created[0].assignedPersonId,13)
   assert.equal((await call(x.ownerA,'GET',api)).data.rows.find(r=>r.seriesId===child.seriesId).completedAt!==null,true)
   assert.equal((await call(x.ownerA,'GET',api+'?startDate='+tomorrow+'&endDate='+tomorrow)).data.rows.find(r=>r.title==='Updated pets').assignedPersonId,13)
-  assert.equal((await call(x.childA,'GET',api+'?startDate='+tomorrow+'&endDate='+tomorrow)).data.rows.length,0)
+  const childTomorrow=(await call(x.childA,'GET',api+'?startDate='+tomorrow+'&endDate='+tomorrow)).data.rows
+  assert.equal(childTomorrow.length,2);assert.ok(childTomorrow.every(r=>!r.canComplete&&!r.canReopen))
 
   grant(x,'tasks.completeAssigned',false)
   assert.equal((await call(x.childA,'POST',api+'/complete',{seriesId:child.seriesId,date})).code,403)
