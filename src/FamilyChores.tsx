@@ -19,6 +19,7 @@ type Draft = {
   dueTime: string; routineSlot: Slot
 }
 type Editor = { mode: 'create'; draft: Draft } | { mode: 'edit'; row: Row; title: string; notes: string }
+  | { mode: 'future'; row: Row; fromDate: string; draft: Draft }
 type Props = {
   permissionKey: string; canManage: boolean; canComplete: boolean
   createRequested: boolean; onCreateConsumed: () => void
@@ -71,6 +72,17 @@ function emptyDraft(today:string): Draft {
   return {title:'',notes:'',assignedPersonIds:[],kind:'chore',startDate:today,endDate:'',
     repeat:'once',weekdays:[],dueTime:'',routineSlot:'morning'}
 }
+// Keep the existing weekly/monthly cadence as the initial new start date.
+// The selected cutoff may itself be between scheduled occurrences.
+function nextFutureOccurrence(row:Row, fromDate:string):string|null {
+  if(row.repeat==='once'||row.stoppedFrom||row.assignedRetired)return null
+  let date=fromDate<row.startDate?row.startDate:fromDate
+  for(let n=0;n<=62&&validDate(date)&&(!row.endDate||date<=row.endDate);n++,date=shift(date,1)){
+    if(row.repeat==='daily'||(row.repeat==='weekly'&&Boolean(row.weekdaysMask&(1<<civil(date).getUTCDay())))||
+       (row.repeat==='monthly'&&date.slice(8)===row.startDate.slice(8)))return date
+  }
+  return null
+}
 function avatarStyle(color?:string): CSSProperties {
   return {'--chore-person-color':typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color)?color:'#6b7c98'} as CSSProperties
 }
@@ -93,6 +105,7 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
   const [openOptions,setOpenOptions]=useState<string|null>(null)
   const mounted=useRef(true)
   const editorRef=useRef<HTMLFormElement>(null)
+  const dialogRef=useRef<HTMLDialogElement>(null)
   const range=anchor?rangeFor(anchor,view):null
   const route=range?API+'?startDate='+range.startDate+'&endDate='+range.endDate:API
   const requestKey=permissionKey+'|'+route
@@ -139,23 +152,38 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
     }
   },[createRequested,canManage,data,mayManage,loading,busy,editor,anchor,onCreateConsumed])
   useEffect(()=>{
-    if(editor&&editorRef.current){
-      editorRef.current.scrollIntoView({block:'nearest',behavior:'auto'})
-      editorRef.current.querySelector<HTMLInputElement>('input[name="chore-title"]')?.focus({preventScroll:true})
+    const dialog=dialogRef.current
+    if(editor&&mayManage&&dialog){
+      // Native modal top layer: focus is trapped, the background is inert and
+      // the editor is never inserted into the Chores board's layout.
+      if(!dialog.open)dialog.showModal()
+      editorRef.current?.querySelector<HTMLInputElement>('input[name="chore-title"]')?.focus({preventScroll:true})
+      return()=>{if(dialog.open)dialog.close()}
     }
   // Only opening/switching editor mode: never steal focus as someone types.
-  },[editor?.mode])
+  },[editor?.mode,mayManage])
 
   function openEdit(row:Row){
     if(!mayManage)return
     setEditor({mode:'edit',row,title:row.title,notes:row.notes});setEditorError('');setOpenOptions(null)
   }
+  function openFuture(row:Row){
+    if(!mayManage||!data)return
+    const tomorrow=shift(data.today,1),fromDate=row.date>tomorrow?row.date:tomorrow
+    const startDate=nextFutureOccurrence(row,fromDate)
+    if(!startDate)return
+    setEditor({mode:'future',row,fromDate,draft:{title:row.title,notes:row.notes,kind:row.kind,
+      assignedPersonIds:[row.assignedPersonId],startDate,endDate:row.endDate??'',repeat:row.repeat,
+      weekdays:dayNames.map((_,i)=>i).filter(i=>Boolean(row.weekdaysMask&(1<<i))),
+      dueTime:row.dueTime??'',routineSlot:row.routineSlot??'morning'}})
+    setEditorError('');setOpenOptions(null)
+  }
   function closeEditor(){if(!busy){setEditor(null);setEditorError('')}}
   function patchDraft(patch:Partial<Draft>){
-    setEditor(current=>current?.mode==='create'?{...current,draft:{...current.draft,...patch}}:current)
+    setEditor(current=>current&&current.mode!=='edit'?{...current,draft:{...current.draft,...patch}}:current)
   }
   function toggleAssignee(id:number){
-    if(editor?.mode!=='create')return
+    if(!editor||editor.mode==='edit')return
     const ids=editor.draft.assignedPersonIds
     patchDraft({assignedPersonIds:ids.includes(id)?ids.filter(n=>n!==id):[...ids,id]})
   }
@@ -178,7 +206,7 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
       await checkedJson(result)
       if(!mounted.current)return
       if(fromEditor){
-        if(path===''&&editor?.mode==='create')setAnchor(editor.draft.startDate)
+        if(editor&&editor.mode!=='edit')setAnchor(editor.draft.startDate)
         setEditor(null)
       }
       setOpenOptions(null)
@@ -200,10 +228,16 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
     const d=editor.draft
     if(!d.assignedPersonIds.length){setEditorError('Choose at least one family member.');return}
     if(d.repeat!=='once'&&d.endDate&&d.endDate<d.startDate){setEditorError('End date must follow the start date.');return}
-    void mutate('',{title:d.title,notes:d.notes,assignedPersonIds:d.assignedPersonIds,kind:d.kind,
+    const draft={title:d.title,notes:d.notes,assignedPersonIds:d.assignedPersonIds,kind:d.kind,
       startDate:d.startDate,endDate:d.repeat==='once'?null:d.endDate||null,repeat:d.repeat,
       weekdays:d.repeat==='weekly'?d.weekdays:[],dueTime:d.kind==='chore'?d.dueTime||null:null,
-      routineSlot:d.kind==='routine'?d.routineSlot:null},true)
+      routineSlot:d.kind==='routine'?d.routineSlot:null}
+    if(editor.mode==='future'){
+      if(!data||!validDate(editor.fromDate)||editor.fromDate<=data.today||d.startDate<editor.fromDate){
+        setEditorError('Choose a change date after today and a new start on or after that date.');return
+      }
+      void mutate('/edit-future',{seriesId:editor.row.seriesId,fromDate:editor.fromDate,draft},true)
+    }else void mutate('',draft,true)
   }
 
   const visibleRange=data?.range??range
@@ -242,6 +276,8 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
       {options&&openOptions===key&&<div className="family-chore-row-actions">
         {complete&&row.canReopen&&<button type="button" disabled={busy||loading} onClick={()=>void mutate('/reopen',occurrence)}>Reopen</button>}
         <button type="button" disabled={busy||loading} onClick={()=>openEdit(row)}>Edit details</button>
+        {data&&nextFutureOccurrence(row,row.date>data.today?row.date:shift(data.today,1))&&
+          <button type="button" disabled={busy||loading} onClick={()=>openFuture(row)}>Edit future repeats</button>}
         {!complete&&<button type="button" className="family-chore-danger" disabled={busy||loading} onClick={()=>{
           if(window.confirm('Remove this occurrence of “'+row.title+'”? Other dates stay unchanged.'))void mutate('/remove',occurrence)
         }}>Remove occurrence</button>}
@@ -253,7 +289,7 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
     </li>
   }
 
-  const d=editor?.mode==='create'?editor.draft:null
+  const d=editor&&editor.mode!=='edit'?editor.draft:null
   return <section className="people-page family-chores-page" aria-label="Family chores">
     <header className="family-chores-heading">
       <div><h2>Chores</h2><p>Family tasks and routines</p></div>
@@ -275,11 +311,20 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
     </div>
     {error&&<p role="alert" className="family-chore-error">{error}</p>}
     {actionError&&<p role="alert" className="family-chore-error">{actionError} <button type="button" onClick={()=>setActionError('')}>Dismiss</button></p>}
-    {editor&&mayManage&&<form className="family-chore-editor" ref={editorRef} onSubmit={submit} aria-label={editor.mode==='create'?'New chore':'Edit chore'}>
-      <div className="family-chore-editor-heading"><h3>{editor.mode==='create'?'New chore or routine':'Edit chore details'}</h3>
+    {editor&&mayManage&&<dialog ref={dialogRef} className="family-chore-dialog" aria-label="Chore editor"
+      onCancel={event=>{event.preventDefault();closeEditor()}}>
+    <form className="family-chore-editor" ref={editorRef} onSubmit={submit} aria-label={editor.mode==='create'?'New chore':editor.mode==='future'?'Edit future repeats':'Edit chore'}>
+      <div className="family-chore-editor-heading"><h3>{editor.mode==='create'?'New chore or routine':editor.mode==='future'?'Edit future repeats':'Edit chore details'}</h3>
         <button type="button" aria-label="Close chore editor" onClick={closeEditor} disabled={busy}>×</button></div>
-      <label>Title<input name="chore-title" required maxLength={200} value={editor.mode==='create'?editor.draft.title:editor.title}
-        onChange={e=>editor.mode==='create'?patchDraft({title:e.target.value}):setEditor({...editor,title:e.target.value})}/></label>
+      <label>Title<input name="chore-title" required maxLength={200} value={editor.mode==='edit'?editor.title:editor.draft.title}
+        onChange={e=>editor.mode==='edit'?setEditor({...editor,title:e.target.value}):patchDraft({title:e.target.value})}/></label>
+      {editor.mode==='future'&&<>
+        <p className="family-chore-edit-notice">Changes replace future repeats for {editor.row.assignedName} only. Today and past progress remain unchanged.</p>
+        <label>Changes begin<input type="date" required min={data?shift(data.today,1):undefined} value={editor.fromDate} onChange={e=>{
+          const fromDate=e.target.value
+          setEditor({...editor,fromDate,draft:{...editor.draft,startDate:editor.draft.startDate<fromDate?fromDate:editor.draft.startDate}})
+        }}/></label>
+      </>}
       {d&&<>
         <div className="family-chore-form-grid">
           <label>Type<select aria-label="Type" value={d.kind} onChange={e=>{
@@ -290,7 +335,7 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
             {d.kind==='chore'&&<option value="once">One time</option>}<option value="daily">Daily</option>
             <option value="weekly">Weekly</option>{d.kind==='chore'&&<option value="monthly">Monthly</option>}
           </select></label>
-          <label>Start date<input type="date" required value={d.startDate} onChange={e=>patchDraft({startDate:e.target.value})}/></label>
+          <label>{editor.mode==='future'?'New start date':'Start date'}<input type="date" required min={editor.mode==='future'?editor.fromDate:undefined} value={d.startDate} onChange={e=>patchDraft({startDate:e.target.value})}/></label>
           {d.repeat!=='once'&&<label>End date (optional)<input type="date" min={d.startDate} value={d.endDate} onChange={e=>patchDraft({endDate:e.target.value})}/></label>}
           {d.kind==='routine'?<label>Time of day<select aria-label="Time of day" value={d.routineSlot} onChange={e=>patchDraft({routineSlot:e.target.value as Slot})}>
             <option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="evening">Evening</option>
@@ -307,13 +352,13 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
           <small>Each person receives their own completion checkbox.</small>
         </fieldset>
       </>}
-      <label>Notes (optional)<textarea maxLength={1000} value={editor.mode==='create'?editor.draft.notes:editor.notes}
-        onChange={e=>editor.mode==='create'?patchDraft({notes:e.target.value}):setEditor({...editor,notes:e.target.value})}/></label>
+      <label>Notes (optional)<textarea maxLength={1000} value={editor.mode==='edit'?editor.notes:editor.draft.notes}
+        onChange={e=>editor.mode==='edit'?setEditor({...editor,notes:e.target.value}):patchDraft({notes:e.target.value})}/></label>
       {editor.mode==='edit'&&<small>Changes the title and notes of this assignment, not its schedule or completed dates.</small>}
       {editorError&&<p role="alert" className="family-chore-error">{editorError}</p>}
       <div className="family-chore-editor-actions"><button type="button" disabled={busy} onClick={closeEditor}>Cancel</button>
-        <button type="submit" className="family-chore-primary" disabled={busy||loading}>{busy?'Saving…':editor.mode==='create'?'Save chore':'Save changes'}</button></div>
-    </form>}
+        <button type="submit" className="family-chore-primary" disabled={busy||loading}>{busy?'Saving…':editor.mode==='create'?'Save chore':editor.mode==='future'?'Save future changes':'Save changes'}</button></div>
+    </form></dialog>}
     {loading&&!data&&<p role="status" className="family-chore-empty">Loading chores…</p>}
     {data&&groups.length===0&&<p className="family-chore-empty">{mayManage?'Add family profiles to assign chores.':'No chores assigned to your profile.'}</p>}
     {data&&groups.length>0&&<div className="family-chore-board">
