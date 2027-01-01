@@ -1,0 +1,134 @@
+
+/* Device-local appearance palette. Use semantic surfaces instead of a
+   whole-screen inversion: event/person colors, photos, weather and note
+   artwork retain their original meaning. Root tokens also cover portals. */
+:root {
+  --fc-base-color:#efe7da; --fc-canvas:#efe7da; --fc-surface:#fffdf9;
+  --fc-raised:#f5eee4; --fc-ink:#263144; --fc-muted:#59677a; --fc-border:#d2c9be;
+}
+html[data-calendar-appearance] body,
+html[data-calendar-appearance] .calendar-app,
+html[data-calendar-appearance] .calendar-app .dashboard,
+html[data-calendar-appearance] .calendar-app .calendar-panel,
+html[data-calendar-appearance] .calendar-app .home-dashboard,
+html[data-calendar-appearance] .app-status-bar-strip {
+  background-color:var(--fc-canvas);
+}
+html[data-calendar-appearance] .calendar-app { color:var(--fc-ink); }
+html[data-calendar-appearance] .app-sidebar { background:var(--fc-canvas); border-color:var(--fc-border); }
+html[data-calendar-appearance] .home-widget:not(.home-widget-weather,.home-widget-notes) {
+  background:var(--fc-surface); border-color:var(--fc-border);
+}
+.calendar-appearance-controls { padding:10px 4px 13px; display:grid; gap:10px; }
+.calendar-appearance-controls p { margin:0; color:var(--fc-muted); font-size:13px; }
+.calendar-appearance-modes,.calendar-appearance-swatches { display:flex; gap:8px; flex-wrap:wrap; }
+.calendar-appearance-modes button {
+  flex:1; min-height:40px; border-radius:12px; border:1px solid var(--fc-border);
+  background:var(--fc-raised); color:var(--fc-ink); font:inherit; font-weight:700; cursor:pointer;
+}
+.calendar-appearance-modes button[aria-pressed=true] { background:#356b95; color:#fff; border-color:#356b95; }
+.calendar-appearance-controls label { display:flex; justify-content:space-between; align-items:center; font-size:14px; font-weight:700; color:var(--fc-ink); }
+.calendar-appearance-controls input[type=color] { width:72px; height:38px; border:1px solid var(--fc-border); padding:3px; border-radius:9px; background:var(--fc-surface); }
+.calendar-appearance-swatches button { width:42px; height:42px; border-radius:50%; border:2px solid var(--fc-border); cursor:pointer; }
+.calendar-appearance-swatches button[aria-pressed=true] { outline:3px solid var(--fc-ink); outline-offset:2px; }
+
+/* Dark canvas, raised cards, readable labels and input controls. */
+html[data-calendar-appearance=dark] { color-scheme:dark; }
+html[data-calendar-appearance=dark] .calendar-app {
+  color:var(--fc-ink);
+  background:var(--fc-canvas);
+}
+html[data-calendar-appearance=dark] .calendar-app :is(.dashboard,.calendar-panel,.home-dashboard,.people-page,.lists-overview,.meals-page,.recipes-page) {
+  background-color:var(--fc-canvas); color:var(--fc-ink);
+}
+html[data-calendar-appearance=dark] .app-sidebar {
+  color:var(--fc-ink); background:var(--fc-surface); border-color:var(--fc-border);
+}
+html[data-calendar-appearance=dark] .sidebar-nav-button { color:var(--fc-muted); }
+html[data-calendar-appearance=dark] .sidebar-nav-icon { background:var(--fc-raised); color:var(--fc-ink); }
+html[data-calendar-appearance=dark] .active-sidebar-nav,
+html[data-calendar-appearance=dark] .sidebar-nav-button:not(:disabled):hover {
+  color:var(--fc-ink); background:var(--fc-raised); box-shadow:inset 0 0 0 1px var(--fc-border);
+}
+html[data-calendar-appearance=dark] .active-sidebar-nav .sidebar-nav-icon { background:#385879; }
+html[data-calendar-appearance=dark] .calendar-app :is(.card,.person-card,.recipe-card,.list-card-button,.lists-panel,.list-panel,.meal-planner-card,
+  .home-widget:not(.home-widget-weather,.home-widget-notes),.home-widget-empty,.home-widget-placeholder,.home-widget-list,
+  .shopping-store-card,.shopping-store-panel,.list-item-row,.meal-planner-matrix-cell,.meal-planner-matrix-day,
+  .calendar-panel .day,.calendar-panel .week-day,.calendar-panel .month-week-days .day,.calendar-panel .calendar-grid .day,
+  .calendar-panel .calendar-schedule-day,.calendar-panel .calendar-schedule-item,.calendar-panel .month-sidebar-event) {
+  background-color:var(--fc-surface); color:var(--fc-ink); border-color:var(--fc-border);
+}
+html[data-calendar-appearance=dark] .calendar-app :is(.home-dashboard-heading,.people-page-heading,.calendar-heading,.home-dashboard-date,.calendar-mobile-toolbar,
+  .home-widget-heading,.home-widget-empty,.home-widget-placeholder,.calendar-period-button,.calendar-view-button,.calendar-today-button,
+  .home-schedule-time,.home-upcoming-date,.themed-list-card-copy,.themed-list-card-name,.event-modal-heading,.person-card h3,.list-item-text) {
+  color:var(--fc-ink);
+}
+html[data-calendar-appearance=dark] .calendar-app :is(.home-dashboard-heading p,.home-dashboard-eyebrow,.home-dashboard-date span,
+  .people-page-heading p,.small-message,.themed-list-card-count,.home-widget-empty,.home-widget-placeholder,
+  .month-sidebar-date,.month-sidebar-event-time,.day-number,.calendar-day-number,.week-day-date) {
+  color:var(--fc-muted); opacity:1;
+}
+html[data-calendar-appearance=dark] .calendar-app :is(.home-widget-heading span,.home-widget-link,.calendar-view-button,.calendar-today-button,
+  .calendar-mobile-today-button,.calendar-period-button,.calendar-view-dropdown select,.calendar-mobile-view-button,.home-widget-resize-button,
+  .home-widget-width-button,.person-card-actions button,.people-add-person-button,.recipe-filter-chip,.shopping-store-tabs button,
+  .home-widget-layout-controls,.home-customization-bar) {
+  color:var(--fc-ink); background-color:var(--fc-raised); border-color:var(--fc-border);
+}
+html[data-calendar-appearance=dark] .calendar-app :is(.active-calendar-view-button,.recipe-filter-chip-active,.shopping-store-tabs button.selected) {
+  background:#355e87; color:#fff;
+}
+html[data-calendar-appearance=dark] .calendar-app .home-widget:not(.home-widget-weather,.home-widget-notes) .home-widget-heading span {
+  background:transparent; color:var(--fc-ink);
+}
+html[data-calendar-appearance=dark] .calendar-app :is(.calendar-weekday,.weekdays,.weekdays > div,.month-weekdays > div,.month-weekday,.week-day-heading,.calendar-panel h2) {
+  color:var(--fc-ink);
+}
+html[data-calendar-appearance=dark] .calendar-app :is(.list-item-name,.list-item-text,.lists-overview-heading,.recipe-card-title,.recipe-card-name,
+  .meal-planner-matrix-label,.meal-planner-matrix-day,.meal-planner-matrix-corner,.home-widget-list-name,.home-widget-list-count) {
+  color:var(--fc-ink);
+}
+/* Keep explicit person/event-colored chips readable rather than inverting them. */
+html[data-calendar-appearance=dark] .calendar-app :is(.home-schedule-info,.home-upcoming-info) { color:#233248; }
+html[data-calendar-appearance=dark] .calendar-app :is(.home-schedule-info,.home-upcoming-info) :is(strong,span) { color:inherit; }
+
+/* Portaled dialogs/settings and normal editable form controls also use tokens. */
+html[data-calendar-appearance=dark] :is(.mobile-settings-panel,.mobile-page-menu,.quick-add-sheet,.event-modal-card,.recipe-modal,.person-editor-modal,
+  .person-editor-card,.family-member-access-member,.family-member-access-password,.ai-command-panel,.shared-event-details-panel,.list-item-edit-panel,
+  .shopping-store-settings-panel,.household-members-settings,.family-chore-dialog,.family-chore-editor) {
+  color:var(--fc-ink); background:var(--fc-surface); border-color:var(--fc-border);
+}
+html[data-calendar-appearance=dark] :is(.mobile-settings-panel,.mobile-page-menu,.quick-add-sheet,.event-modal-card,.recipe-modal,.ai-command-panel,
+  .family-member-access-member,.family-member-access-password,.family-chore-editor,.calendar-appearance-controls) :is(h1,h2,h3,h4,p,label,small) {
+  color:var(--fc-ink);
+}
+html[data-calendar-appearance=dark] :is(.mobile-settings-option,.mobile-settings-close,.quick-add-option,.mobile-page-menu-button,
+  .event-modal-close,.recipe-modal-close,.home-widget-layout-controls > button,.home-customization-bar button) {
+  color:var(--fc-ink); background:var(--fc-raised); border-color:var(--fc-border);
+}
+html[data-calendar-appearance=dark] :is(.calendar-app,.mobile-settings-panel,.event-modal-card,.recipe-modal,.family-member-access-password,.family-chore-editor,.ai-command-panel)
+  :is(input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]),textarea,select) {
+  color:var(--fc-ink); background-color:var(--fc-raised); border-color:var(--fc-border);
+}
+html[data-calendar-appearance=dark] :is(.calendar-app,.mobile-settings-panel,.event-modal-card,.recipe-modal,.family-chore-editor)
+  :is(input,textarea)::placeholder { color:var(--fc-muted); opacity:1; }
+html[data-calendar-appearance=dark] .calendar-app .people-page.family-chores-page {
+  --chore-ink:var(--fc-ink); --chore-muted:var(--fc-muted); --chore-surface:var(--fc-surface); --chore-line:var(--fc-border);
+}
+html[data-calendar-appearance=dark] .family-chores-page .family-chore-person {
+  background:color-mix(in srgb,var(--chore-person-color) 15%,var(--fc-surface)); border-color:var(--fc-border);
+}
+html[data-calendar-appearance=dark] .family-chores-page .family-chore-row { background:color-mix(in srgb,var(--chore-person-color) 12%,var(--fc-raised)); border-color:var(--fc-border); }
+html[data-calendar-appearance=dark] .family-chores-page button:not(.family-chore-primary,.calendar-mobile-avatar-button,.family-chore-check.done) {
+  color:var(--fc-ink); background-color:var(--fc-raised); border-color:var(--fc-border);
+}
+html[data-calendar-appearance=dark] .family-chore-row.is-complete .family-chore-description strong,
+html[data-calendar-appearance=dark] .family-chore-meta .family-chore-completed-label { color:#a9d5b7; }
+html[data-calendar-appearance=dark] .home-widget-grid > .home-widget-notes {
+  background:linear-gradient(145deg,#66511f,#4e3e1b); border-color:#947b36; box-shadow:0 8px 18px #0006;
+}
+html[data-calendar-appearance=dark] .home-widget-notes .home-widget-heading span,
+html[data-calendar-appearance=dark] .home-widget-notes .family-daily-notes textarea {
+  color:#fff2c8; background:transparent;
+}
+html[data-calendar-appearance=dark] .home-widget-notes .family-daily-notes textarea::placeholder { color:#d6c397; }
+html[data-calendar-appearance=dark] .home-widget-notes .family-daily-notes-message { background:#725b28; color:#fff2c8; }
