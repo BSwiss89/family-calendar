@@ -344,3 +344,15 @@ test('Notes accepts every six-digit color, selects contrasting text, and saves i
     assert.equal(readCalendarAppearance('owner').baseColor,'#112233')
   }finally{if(old===undefined)delete globalThis.window;else globalThis.window=old}
 })
+
+test('desktop tiles can be resized into skinny three-track columns without shrinking the active height',()=>{
+  const layout=normalizeHomeWidgetLayout(null),before=layoutResizableDesktopHomeWidgets(layout)
+  const visible=layout.order.filter(id=>!layout.hidden.includes(id))
+  for(const id of visible){
+    const r=before[id],after=resizeDesktopHomeWidget(before,visible,id,3,r.rows)
+    assert.ok(after)
+    assert.deepEqual(after[id],{...r,columns:3})
+    const normalized=normalizeHomeWidgetLayout({...layout,desktopRects:after})
+    assert.deepEqual(layoutResizableDesktopHomeWidgets(normalized),after)
+  }
+})
