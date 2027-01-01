@@ -106,6 +106,7 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
   const mounted=useRef(true)
   const editorRef=useRef<HTMLFormElement>(null)
   const dialogRef=useRef<HTMLDialogElement>(null)
+  const backdropPress=useRef(false)
   const range=anchor?rangeFor(anchor,view):null
   const route=range?API+'?startDate='+range.startDate+'&endDate='+range.endDate:API
   const requestKey=permissionKey+'|'+route
@@ -178,7 +179,11 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
       dueTime:row.dueTime??'',routineSlot:row.routineSlot??'morning'}})
     setEditorError('');setOpenOptions(null)
   }
-  function closeEditor(){if(!busy){setEditor(null);setEditorError('')}}
+  function closeEditor(){if(!busy){backdropPress.current=false;setEditor(null);setEditorError('')}}
+  function outsideDialog(dialog:HTMLDialogElement,x:number,y:number){
+    const rect=dialog.getBoundingClientRect()
+    return x<rect.left||x>rect.right||y<rect.top||y>rect.bottom
+  }
   function patchDraft(patch:Partial<Draft>){
     setEditor(current=>current&&current.mode!=='edit'?{...current,draft:{...current.draft,...patch}}:current)
   }
@@ -312,7 +317,20 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
     {error&&<p role="alert" className="family-chore-error">{error}</p>}
     {actionError&&<p role="alert" className="family-chore-error">{actionError} <button type="button" onClick={()=>setActionError('')}>Dismiss</button></p>}
     {editor&&mayManage&&<dialog ref={dialogRef} className="family-chore-dialog" aria-label="Chore editor"
-      onCancel={event=>{event.preventDefault();closeEditor()}}>
+      onCancel={event=>{event.preventDefault();closeEditor()}}
+      onPointerDown={event=>{
+        backdropPress.current=event.isPrimary&&event.button===0&&event.target===event.currentTarget&&
+          outsideDialog(event.currentTarget,event.clientX,event.clientY)
+      }}
+      onPointerCancel={()=>{backdropPress.current=false}}
+      onClick={event=>{
+        // A backdrop press and release must both be outside the dialog.
+        // Dragging from a form control to the backdrop must not lose a draft.
+        const dismiss=backdropPress.current&&event.target===event.currentTarget&&
+          outsideDialog(event.currentTarget,event.clientX,event.clientY)
+        backdropPress.current=false
+        if(dismiss)closeEditor()
+      }}>
     <form className="family-chore-editor" ref={editorRef} onSubmit={submit} aria-label={editor.mode==='create'?'New chore':editor.mode==='future'?'Edit future repeats':'Edit chore'}>
       <div className="family-chore-editor-heading"><h3>{editor.mode==='create'?'New chore or routine':editor.mode==='future'?'Edit future repeats':'Edit chore details'}</h3>
         <button type="button" aria-label="Close chore editor" onClick={closeEditor} disabled={busy}>×</button></div>
