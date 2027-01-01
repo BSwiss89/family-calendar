@@ -36,7 +36,7 @@ import './App.css'
 import './homeWeatherAtmosphere.css'
 import './homeDashboardRefresh.css'
 import './calendarAppearance.css'
-import { DEFAULT_CALENDAR_APPEARANCE, readCalendarAppearance, saveCalendarAppearance, applyCalendarAppearance, type CalendarAppearance } from './calendarAppearance'
+import { DEFAULT_CALENDAR_APPEARANCE, readCalendarAppearance, saveCalendarAppearance, applyCalendarAppearance, DEFAULT_HOME_NOTE_COLOR, readHomeNoteColor, saveHomeNoteColor, homeNotePalette, type CalendarAppearance } from './calendarAppearance'
 import { arneySpeechAvailable, beginArneySpeech, getArneySpeechDiagnostics, speakArneyReply, stopArneyReply } from './arneySpeech'
 import { arneyLocalSpeechAvailable, beginArneyLocalSpeech } from './arneyLocalSpeech'
 import { describeArneyError, describeArneyIntent, describeArneyPreview, shouldSpeakArneyReply, type ArneyReply } from './arneyResponses'
@@ -2050,6 +2050,16 @@ useEffect(() => {
     setAppearanceState({scope:appearanceScope,value:typeof next==='function'?next(appearance):next})
   }
   const [appearanceOpen,setAppearanceOpen]=useState(false)
+  const [noteColorState,setNoteColorState]=useState(()=>({scope:appearanceScope,value:readHomeNoteColor(appearanceScope)}))
+  const noteColor=noteColorState.scope===appearanceScope?noteColorState.value:readHomeNoteColor(appearanceScope)
+  const notePalette=homeNotePalette(noteColor)
+  const [noteColorOpen,setNoteColorOpen]=useState(false)
+  function chooseNoteColor(value:string){if(/^#[0-9a-f]{6}$/i.test(value)){setNoteColorState({scope:appearanceScope,value:value.toLowerCase()})}}
+  useEffect(()=>{
+    if(noteColorState.scope!==appearanceScope){setNoteColorState({scope:appearanceScope,value:readHomeNoteColor(appearanceScope)});setNoteColorOpen(false);return}
+    saveHomeNoteColor(noteColorState.value,appearanceScope)
+  },[noteColorState,appearanceScope])
+  useEffect(()=>{if(page!=='home'||isEditingHome)setNoteColorOpen(false)},[page,isEditingHome])
   useLayoutEffect(()=>{
     if(appearanceState.scope!==appearanceScope){setAppearanceState({scope:appearanceScope,value:readCalendarAppearance(appearanceScope,!accountOnlySettings)});return}
     applyCalendarAppearance(appearanceState.value);saveCalendarAppearance(appearanceState.value,appearanceScope)
@@ -16313,11 +16323,24 @@ createPortal(
   className={`home-widget home-widget-notes home-widget-size-${shownHomeSize('notes',homeNotesSize)} home-widget-width-${shownHomeWidth('notes')}`}
 >
 
-        <div className="home-widget-heading">
-          <span>Notes</span>
+        <div className="home-note-oval" style={{'--fc-note-color':notePalette.background,'--fc-note-ink':notePalette.ink,'--fc-note-border':notePalette.border,'--fc-note-raised':notePalette.raised} as CSSProperties}>
+          <div className="home-widget-heading home-note-heading">
+            <span>Notes</span>
+            {!isEditingHome&&<button type="button" className="home-note-settings-button" aria-label="Notes settings" aria-expanded={noteColorOpen}
+              onClick={()=>setNoteColorOpen(true)}>⚙</button>}
+          </div>
+          <FamilyDailyNotes disabled={isEditingHome} />
         </div>
-
-        <FamilyDailyNotes disabled={isEditingHome} />
+        {noteColorOpen&&page==='home'&&!isEditingHome&&createPortal(<div className="notes-color-overlay" onClick={()=>setNoteColorOpen(false)}>
+          <section className="notes-color-dialog" role="dialog" aria-modal="true" aria-label="Notes settings" onClick={event=>event.stopPropagation()}
+            onKeyDown={event=>{if(event.key==='Escape')setNoteColorOpen(false)}}>
+            <div className="notes-color-heading"><strong>Notes color</strong><button type="button" aria-label="Close Notes settings" onClick={()=>setNoteColorOpen(false)}>×</button></div>
+            <p>Choose any color for your Notes widget on this device.</p>
+            <label>Color <input type="color" aria-label="Notes color" value={noteColor} onChange={event=>chooseNoteColor(event.target.value)} /></label>
+            <div className="notes-color-preview" style={{background:notePalette.background,color:notePalette.ink,borderColor:notePalette.border}}>Preview</div>
+            <div className="notes-color-actions"><button type="button" onClick={()=>chooseNoteColor(DEFAULT_HOME_NOTE_COLOR)}>Reset color</button><button type="button" onClick={()=>setNoteColorOpen(false)}>Done</button></div>
+          </section>
+        </div>,document.body)}
       </SortableHomeWidget>
 
       <SortableHomeWidget

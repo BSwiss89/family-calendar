@@ -14,7 +14,7 @@ import {
   moveDesktopHomeWidget,
   DESKTOP_HOME_UNITS,
 } from '../src/homeWidgetLayout.ts'
-import { normalizeCalendarAppearance, calendarAppearancePalette, readCalendarAppearance, saveCalendarAppearance } from '../src/calendarAppearance.ts'
+import { normalizeCalendarAppearance, calendarAppearancePalette, readCalendarAppearance, saveCalendarAppearance, normalizeHomeNoteColor, readHomeNoteColor, saveHomeNoteColor, homeNotePalette, DEFAULT_HOME_NOTE_COLOR } from '../src/calendarAppearance.ts'
 
 const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
 const css = readFileSync(new URL('../src/App.css', import.meta.url), 'utf8')
@@ -326,4 +326,33 @@ test('account appearance changes stay separate from other accounts and old devic
     assert.equal(readCalendarAppearance('child',false).baseColor,'#fedcba')
     assert.equal(readCalendarAppearance('owner',true).baseColor,'#123456')
   }finally{if(old===undefined)delete globalThis.window;else globalThis.window=old}
+})
+
+test('Notes accepts every six-digit color, selects contrasting text, and saves independently per account',()=>{
+  assert.equal(normalizeHomeNoteColor('#A012CC'),'#a012cc')
+  assert.equal(normalizeHomeNoteColor('bad'),DEFAULT_HOME_NOTE_COLOR)
+  assert.deepEqual([homeNotePalette('#000000').background,homeNotePalette('#000000').ink],['#000000','#ffffff'])
+  assert.deepEqual([homeNotePalette('#ffffff').background,homeNotePalette('#ffffff').ink],['#ffffff','#000000'])
+  assert.equal(homeNotePalette('#ff0000').background,'#ff0000')
+  const old=globalThis.window,values=new Map()
+  try{
+    globalThis.window={localStorage:{getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)}}
+    saveCalendarAppearance({baseColor:'#112233',mode:'dark'},'owner')
+    saveHomeNoteColor('#0100ff','owner')
+    assert.equal(readHomeNoteColor('owner'),'#0100ff')
+    assert.equal(readHomeNoteColor('child'),DEFAULT_HOME_NOTE_COLOR)
+    assert.equal(readCalendarAppearance('owner').baseColor,'#112233')
+  }finally{if(old===undefined)delete globalThis.window;else globalThis.window=old}
+})
+
+test('desktop tiles can be resized into skinny three-track columns without shrinking the active height',()=>{
+  const layout=normalizeHomeWidgetLayout(null),before=layoutResizableDesktopHomeWidgets(layout)
+  const visible=layout.order.filter(id=>!layout.hidden.includes(id))
+  for(const id of visible){
+    const r=before[id],after=resizeDesktopHomeWidget(before,visible,id,3,r.rows)
+    assert.ok(after)
+    assert.deepEqual(after[id],{...r,columns:3})
+    const normalized=normalizeHomeWidgetLayout({...layout,desktopRects:after})
+    assert.deepEqual(layoutResizableDesktopHomeWidgets(normalized),after)
+  }
 })
