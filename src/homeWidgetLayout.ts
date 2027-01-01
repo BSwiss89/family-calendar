@@ -232,11 +232,42 @@ export function layoutResizableDesktopHomeWidgets(layout:HomeWidgetLayout,reorde
   order.forEach((id,i)=>{defaults[id]={column:(i%3)*8+1,row:Math.floor(i/3)*12+1,columns:8,rows:12}})
   return defaults
 }
+function repackForPriority(order:HomeWidgetId[],rects:DesktopHomeRects,id:HomeWidgetId,chosen:DesktopWidgetPlacement):DesktopHomeRects|null{
+  const priority={id,rect:chosen}
+  const preferred=packRects(order,rects,priority)
+  if(preferred)return preferred
+  const compact=packRects(order,rects,priority,true)
+  if(compact)return compact
+  // If a greedy fit uses up a narrow lane, reserve room for every remaining
+  // widget before relaxing the preferred sizes. Never shrink the active tile.
+  for(const factor of [.9,.8,.7,.6,.5,0]){
+    const smaller:DesktopHomeRects={}
+    for(const other of order){
+      const r=rects[other]
+      if(!r)continue
+      smaller[other]=other===id?r:{...r,columns:Math.max(MIN_COLUMNS,Math.floor(r.columns*factor)),rows:Math.max(MIN_ROWS,Math.floor(r.rows*factor))}
+    }
+    const result=packRects(order,smaller,priority)
+    if(result)return result
+  }
+  return null
+}
 export function resizeDesktopHomeWidget(rects:DesktopHomeRects,order:HomeWidgetId[],id:HomeWidgetId,columns:number,rows:number):DesktopHomeRects|null{
   const r=rects[id]
   if(!r||!Number.isFinite(columns)||!Number.isFinite(rows))return null
   const chosen={column:r.column,row:r.row,columns:Math.max(MIN_COLUMNS,Math.min(DESKTOP_HOME_UNITS-r.column+1,Math.round(columns))),
     rows:Math.max(MIN_ROWS,Math.min(DESKTOP_HOME_UNITS-r.row+1,Math.round(rows)))}
   if(chosen.columns===r.columns&&chosen.rows===r.rows)return rects
-  return packRects(order,rects,{id,rect:chosen})
+  return repackForPriority(order,rects,id,chosen)
+}
+
+/** Move an existing rectangle to a snapped board position, preserving its size.
+ * Repack neighbors using the same collision rules as corner resizing. */
+export function moveDesktopHomeWidget(rects:DesktopHomeRects,order:HomeWidgetId[],id:HomeWidgetId,column:number,row:number):DesktopHomeRects|null{
+  const r=rects[id]
+  if(!r||!Number.isFinite(column)||!Number.isFinite(row))return null
+  const chosen={...r,column:Math.max(1,Math.min(DESKTOP_HOME_UNITS-r.columns+1,Math.round(column))),
+    row:Math.max(1,Math.min(DESKTOP_HOME_UNITS-r.rows+1,Math.round(row)))}
+  if(chosen.column===r.column&&chosen.row===r.row)return rects
+  return repackForPriority(order,rects,id,chosen)
 }
