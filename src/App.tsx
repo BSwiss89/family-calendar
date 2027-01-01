@@ -1413,6 +1413,7 @@ type SortableHomeWidgetProps = {
   height: HomeWidgetSize
   width: HomeWidgetWidth | DesktopHomeWidgetWidth
   placement?: DesktopWidgetPlacement
+  resizing?: boolean
   onResizeBegin?: () => void
   onResizeMove?: (columns:number,rows:number) => void
   onResizeEnd?: (cancel:boolean) => void
@@ -1433,6 +1434,7 @@ function SortableHomeWidget({
   height,
   width,
   placement,
+  resizing=false,
   onResizeBegin,onResizeMove,onResizeEnd,onResizeKey,
   canCustomize=true,
   hiddenFromDashboard=false,
@@ -1451,7 +1453,7 @@ function SortableHomeWidget({
     isDragging,
   } = useSortable({
     id,
-    disabled: !enabled||hiddenFromDashboard,
+    disabled: !enabled||hiddenFromDashboard||resizing,
   })
   const resizeRef=useRef<{pointerId:number;x:number;y:number;columns:number;rows:number;unitX:number;unitY:number}|null>(null)
   const holdTimerRef = useRef<number | null>(null)
@@ -1517,8 +1519,8 @@ function SortableHomeWidget({
         order,
         gridColumn: placement ? `${placement.column} / span ${placement.columns}` : undefined,
         gridRow: placement ? `${placement.row} / span ${placement.rows}` : undefined,
-        transform: CSS.Transform.toString(transform),
-        transition,
+        transform: resizing?undefined:CSS.Transform.toString(transform),
+        transition:resizing?'none':transition,
         opacity: isDragging ? 0.72 : 1,
         zIndex: isDragging ? 30 : undefined,
       }}
@@ -2048,6 +2050,7 @@ useEffect(() => {
   const [hiddenHomeWidgets,setHiddenHomeWidgets]=useState(initialHomeLayout.hidden)
   const [desktopHomeRects,setDesktopHomeRects]=useState<DesktopHomeRects>(initialHomeLayout.desktopRects??{})
   const [desktopResizePreview,setDesktopResizePreview]=useState<DesktopHomeRects|null>(null)
+  const [desktopResizeActive,setDesktopResizeActive]=useState(false)
   const resizeBaseRef=useRef<DesktopHomeRects|null>(null)
   const resizePreviewRef=useRef<DesktopHomeRects|null>(null)
   const [desktopHome,setDesktopHome]=useState(()=>window.matchMedia('(min-width: 761px)').matches)
@@ -2061,7 +2064,7 @@ useEffect(() => {
   const homeLayout={order:homeWidgetOrder,sizes:initialHomeLayout.sizes,widths:homeWidgetWidths,
     desktopSizes:desktopHomeSizes,desktopWidths:desktopHomeWidths,hidden:hiddenHomeWidgets,desktopRects:desktopHomeRects}
   const desktopHomePlacements=desktopResizePreview??layoutResizableDesktopHomeWidgets(homeLayout)
-  function startDesktopResize(){resizeBaseRef.current=desktopHomePlacements;resizePreviewRef.current=null}
+  function startDesktopResize(){resizeBaseRef.current=desktopHomePlacements;resizePreviewRef.current=null;setDesktopResizeActive(true)}
   function moveDesktopResize(id:HomeWidgetId,columns:number,rows:number){
     const base=resizeBaseRef.current;if(!base)return
     const next=resizeDesktopHomeWidget(base,visibleHomeWidgets,id,columns,rows)
@@ -2069,7 +2072,7 @@ useEffect(() => {
   }
   function finishDesktopResize(cancel:boolean){
     if(!cancel&&resizePreviewRef.current){const next=resizePreviewRef.current;setDesktopHomeRects(current=>({...current,...next}))}
-    resizeBaseRef.current=null;resizePreviewRef.current=null;setDesktopResizePreview(null)
+    resizeBaseRef.current=null;resizePreviewRef.current=null;setDesktopResizePreview(null);setDesktopResizeActive(false)
   }
   function keyboardDesktopResize(id:HomeWidgetId,columns:number,rows:number){
     const next=resizeDesktopHomeWidget(desktopHomePlacements,visibleHomeWidgets,id,columns,rows)
@@ -15956,7 +15959,7 @@ createPortal(
 >
 
     <div
-  className={`home-widget-grid ${isEditingHome?'home-widget-grid-editing':''}${desktopHome?' home-widget-grid-desktop':''}`}
+  className={`home-widget-grid ${isEditingHome?'home-widget-grid-editing':''}${desktopHome?' home-widget-grid-desktop':''}${desktopResizeActive?' home-widget-grid-resizing':''}`}
   style={desktopHome?{ '--home-grid-rows':DESKTOP_HOME_UNITS,'--home-grid-columns':DESKTOP_HOME_UNITS } as CSSProperties:undefined}
 >
   {visibleHomeWidgets.length===0&&<div className="home-empty-dashboard">No widgets shown. {canManageRoutineSettings&&<button type="button" onClick={()=>{if(!protectOwnerSettings||settingsToken)setIsEditingHome(true);else setMobileSettingsOpen(true)}}>Customize Home</button>}</div>}
@@ -15967,6 +15970,7 @@ createPortal(
   hiddenFromDashboard={hiddenHomeWidgets.includes('weather')}
   canCustomize={canManageRoutineSettings}
   placement={desktopHome?desktopHomePlacements.weather:undefined}
+  resizing={desktopResizeActive}
   onResizeBegin={startDesktopResize}
   onResizeMove={(columns,rows)=>moveDesktopResize('weather',columns,rows)}
   onResizeEnd={finishDesktopResize}
@@ -15992,6 +15996,7 @@ createPortal(
   hiddenFromDashboard={hiddenHomeWidgets.includes('today')}
   canCustomize={canManageRoutineSettings}
   placement={desktopHome?desktopHomePlacements.today:undefined}
+  resizing={desktopResizeActive}
   onResizeBegin={startDesktopResize}
   onResizeMove={(columns,rows)=>moveDesktopResize('today',columns,rows)}
   onResizeEnd={finishDesktopResize}
@@ -16097,6 +16102,7 @@ createPortal(
   hiddenFromDashboard={hiddenHomeWidgets.includes('upcoming')}
   canCustomize={canManageRoutineSettings}
   placement={desktopHome?desktopHomePlacements.upcoming:undefined}
+  resizing={desktopResizeActive}
   onResizeBegin={startDesktopResize}
   onResizeMove={(columns,rows)=>moveDesktopResize('upcoming',columns,rows)}
   onResizeEnd={finishDesktopResize}
@@ -16208,6 +16214,7 @@ createPortal(
   hiddenFromDashboard={hiddenHomeWidgets.includes('notes')}
   canCustomize={canManageRoutineSettings}
   placement={desktopHome?desktopHomePlacements.notes:undefined}
+  resizing={desktopResizeActive}
   onResizeBegin={startDesktopResize}
   onResizeMove={(columns,rows)=>moveDesktopResize('notes',columns,rows)}
   onResizeEnd={finishDesktopResize}
@@ -16236,6 +16243,7 @@ createPortal(
   hiddenFromDashboard={hiddenHomeWidgets.includes('meals')}
   canCustomize={canManageRoutineSettings}
   placement={desktopHome?desktopHomePlacements.meals:undefined}
+  resizing={desktopResizeActive}
   onResizeBegin={startDesktopResize}
   onResizeMove={(columns,rows)=>moveDesktopResize('meals',columns,rows)}
   onResizeEnd={finishDesktopResize}
@@ -16338,6 +16346,7 @@ createPortal(
   hiddenFromDashboard={hiddenHomeWidgets.includes('lists')}
   canCustomize={canManageRoutineSettings}
   placement={desktopHome?desktopHomePlacements.lists:undefined}
+  resizing={desktopResizeActive}
   onResizeBegin={startDesktopResize}
   onResizeMove={(columns,rows)=>moveDesktopResize('lists',columns,rows)}
   onResizeEnd={finishDesktopResize}
