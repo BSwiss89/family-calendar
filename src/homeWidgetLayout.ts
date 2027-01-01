@@ -161,7 +161,7 @@ export function layoutDesktopHomeWidgets(layout:HomeWidgetLayout):{
 /** Fixed, fine-grained desktop board. Grid tracks stay the same size while
  * dragging; only the chosen rectangle and colliding neighbors change. */
 export const DESKTOP_HOME_UNITS=24
-const MIN_COLUMNS=5,MIN_ROWS=4
+const MIN_COLUMNS=3,MIN_ROWS=4
 export type DesktopHomeRects=Partial<Record<HomeWidgetId,DesktopWidgetPlacement>>
 function normalizeDesktopRects(value:unknown):DesktopHomeRects|undefined{
   if(!value||typeof value!=='object'||Array.isArray(value))return undefined
