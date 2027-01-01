@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type CSSProperties, type PointerEvent } from 'react'
+import CalendarPersonFilterAvatar from './CalendarPersonFilterAvatar'
+import { toggleCalendarPersonFilterIds } from './calendarPersonFilter'
 import './FamilyChores.css'
 
 type Kind = 'chore' | 'routine'
 type Repeat = 'once' | 'daily' | 'weekly' | 'monthly'
 type Slot = 'morning' | 'afternoon' | 'evening'
-type Profile = { id: number; name: string; color?: string }
+type Profile = { id: number; name: string; color?: string; image?: string | null }
 type Row = {
   seriesId: number; assignedPersonId: number; assignedName: string; assignedRetired: number
   title: string; notes: string; kind: Kind; startDate: string; endDate: string | null
@@ -21,7 +23,7 @@ type Draft = {
 type Editor = { mode: 'create'; draft: Draft } | { mode: 'edit'; row: Row; title: string; notes: string }
   | { mode: 'future'; row: Row; fromDate: string; draft: Draft }
 type Props = {
-  permissionKey: string; canManage: boolean; canComplete: boolean
+  permissionKey: string; linkedPersonId: number | null; canManage: boolean; canComplete: boolean
   createRequested: boolean; onCreateConsumed: () => void
 }
 const API = '/api/family-chores'
@@ -51,7 +53,7 @@ function readData(value: unknown): ChoreData {
   const v=value as Partial<ChoreData> | null
   if(!v||!validDate(v.today)||!v.range||!validDate(v.range.startDate)||!validDate(v.range.endDate)||
      typeof v.canManage!=='boolean'||!Array.isArray(v.people)||!Array.isArray(v.rows)||
-     !v.people.every(p=>Number.isSafeInteger(p.id)&&typeof p.name==='string')||
+     !v.people.every(p=>Number.isSafeInteger(p.id)&&typeof p.name==='string'&&(p.image===undefined||p.image===null||typeof p.image==='string'))||
      !v.rows.every(r=>Number.isSafeInteger(r.seriesId)&&Number.isSafeInteger(r.assignedPersonId)&&
        typeof r.title==='string'&&typeof r.assignedName==='string'&&typeof r.notes==='string'&&
        validDate(r.date)&&['chore','routine'].includes(r.kind)&&typeof r.canComplete==='boolean'&&typeof r.canReopen==='boolean')) {
@@ -83,16 +85,23 @@ function nextFutureOccurrence(row:Row, fromDate:string):string|null {
   }
   return null
 }
+function safeColor(color?:string){return typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color)?color:'#6b7c98'}
 function avatarStyle(color?:string): CSSProperties {
-  return {'--chore-person-color':typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color)?color:'#6b7c98'} as CSSProperties
+  return {'--chore-person-color':safeColor(color)} as CSSProperties
 }
 function repeatText(row:Row) {
   if(row.repeat==='weekly')return dayNames.filter((_,i)=>Boolean(row.weekdaysMask&(1<<i))).join(', ')
   return row.repeat==='once'?'One time':row.repeat==='daily'?'Daily':'Monthly'
 }
 
-export default function FamilyChores({permissionKey,canManage,canComplete,createRequested,onCreateConsumed}:Props) {
+export default function FamilyChores({permissionKey,linkedPersonId,canManage,canComplete,createRequested,onCreateConsumed}:Props) {
   const [view,setView]=useState<'day'|'week'>('day')
+  const [mobile,setMobile]=useState(()=>window.matchMedia('(max-width: 760px)').matches)
+  // null means use the linked profile (or first family member) as the
+  // initial phone filter; an explicit [] means All, as on Calendar.
+  const [peopleFilter,setPeopleFilter]=useState<{key:string;ids:number[]}|null>(null)
+  const swipeRef=useRef<{id:number;x:number;y:number;horizontal:boolean}|null>(null)
+  const suppressSwipeClick=useRef(false)
   const [anchor,setAnchor]=useState<string|null>(null)
   const [revision,setRevision]=useState(0)
   const [snapshot,setSnapshot]=useState<{key:string;data:ChoreData}|null>(null)
@@ -112,7 +121,19 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
   const requestKey=permissionKey+'|'+route
   const data=snapshot?.key===requestKey?snapshot.data:null
   const mayManage=canManage&&data?.canManage===true
+  const currentPeople=data?.people??[]
+  const initialPerson=currentPeople.find(p=>p.id===linkedPersonId)??currentPeople[0]
+  const selectedPersonIds=peopleFilter?.key===permissionKey
+    ?peopleFilter.ids.filter(id=>currentPeople.some(p=>p.id===id))
+    :initialPerson?[initialPerson.id]:[]
+  const choosePeople=(ids:number[])=>{setPeopleFilter({key:permissionKey,ids});setOpenOptions(null)}
 
+  useEffect(()=>{
+    const query=window.matchMedia('(max-width: 760px)')
+    const change=()=>setMobile(query.matches)
+    query.addEventListener('change',change)
+    return()=>query.removeEventListener('change',change)
+  },[])
   useEffect(()=>{
     mounted.current=true
     return()=>{mounted.current=false}
@@ -202,6 +223,35 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
     if(!data)return
     setAnchor(shift(anchor??data.today,days));setOpenOptions(null)
   }
+  function swipeStart(event:PointerEvent<HTMLDivElement>){
+    suppressSwipeClick.current=false
+    if(!event.isPrimary||event.button!==0||!['touch','pen'].includes(event.pointerType))return
+    if(!data||busy||loading||editor)return
+    swipeRef.current={id:event.pointerId,x:event.clientX,y:event.clientY,horizontal:false}
+  }
+  function swipeMove(event:PointerEvent<HTMLDivElement>){
+    const start=swipeRef.current
+    if(!start||start.id!==event.pointerId||start.horizontal)return
+    const dx=Math.abs(event.clientX-start.x),dy=Math.abs(event.clientY-start.y)
+    if(dy>12&&dy>=dx){swipeRef.current=null;return}
+    if(dx>12&&dx>dy*1.4){
+      start.horizontal=true
+      // Capture only once a horizontal gesture is established. A normal
+      // tap still reaches its task button, and vertical scrolling stays native.
+      try{event.currentTarget.setPointerCapture(event.pointerId)}catch{}
+    }
+  }
+  function swipeEnd(event:PointerEvent<HTMLDivElement>,cancelled=false){
+    const start=swipeRef.current
+    if(!start||start.id!==event.pointerId)return
+    swipeRef.current=null
+    if(cancelled)return
+    const dx=event.clientX-start.x,dy=Math.abs(event.clientY-start.y)
+    if(start.horizontal||Math.abs(dx)>dy*1.4&&Math.abs(dx)>12)suppressSwipeClick.current=true
+    if(Math.abs(dx)>=55&&Math.abs(dx)>dy*1.4&&!busy&&!loading&&!editor){
+      navigate((dx<0?1:-1)*(view==='day'?1:7))
+    }
+  }
   async function mutate(path:string,body:object,fromEditor=false) {
     if(busy||loading)return
     setBusy(true);setError('');setActionError('');setEditorError('')
@@ -256,6 +306,9 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
       id:r.assignedPersonId,name:r.assignedName,color:undefined,retired:true,rows:data.rows.filter(x=>x.seriesId===r.seriesId&&x.assignedRetired),
     })),
   ]:[]
+  const visibleGroups=mobile&&selectedPersonIds.length
+    ?groups.filter(group=>!group.retired&&selectedPersonIds.includes(group.id))
+    :groups
   function renderRow(row:Row){
     const key=row.seriesId+':'+row.date
     const complete=row.completedAt!==null
@@ -314,6 +367,21 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
         <button type="button" disabled={busy||loading} onClick={()=>setRevision(n=>n+1)}>Refresh</button>
       </div>
     </div>
+    {mobile&&data&&currentPeople.length>0&&<div className="calendar-mobile-avatar-strip family-chore-people-pills" aria-label="Filter chores by person">
+      <button type="button" className={'calendar-mobile-avatar-button'+(!selectedPersonIds.length?' calendar-mobile-avatar-button-active':'')}
+        aria-label="All family members" aria-pressed={!selectedPersonIds.length} title="All" onClick={()=>choosePeople([])}>
+        <span style={{background:'#647082'}}>All</span>
+      </button>
+      {currentPeople.map(person=>{
+        const selected=selectedPersonIds.includes(person.id),color=safeColor(person.color)
+        return <button key={person.id} type="button" className={'calendar-mobile-avatar-button'+(selected?' calendar-mobile-avatar-button-active':'')}
+          aria-label={person.name} aria-pressed={selected} title={person.name}
+          style={{background:`color-mix(in srgb, ${color} 22%, white)`,borderColor:`color-mix(in srgb, ${color} 42%, white)`}}
+          onClick={()=>choosePeople(toggleCalendarPersonFilterIds(selectedPersonIds,person.id))}>
+          <CalendarPersonFilterAvatar key={person.image??'no-photo'} initial={person.name.trim().charAt(0).toUpperCase()||'?'} color={color} image={person.image??null}/>
+        </button>
+      })}
+    </div>}
     {error&&<p role="alert" className="family-chore-error">{error}</p>}
     {actionError&&<p role="alert" className="family-chore-error">{actionError} <button type="button" onClick={()=>setActionError('')}>Dismiss</button></p>}
     {editor&&mayManage&&<dialog ref={dialogRef} className="family-chore-dialog" aria-label="Chore editor"
@@ -377,10 +445,14 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
       <div className="family-chore-editor-actions"><button type="button" disabled={busy} onClick={closeEditor}>Cancel</button>
         <button type="submit" className="family-chore-primary" disabled={busy||loading}>{busy?'Saving…':editor.mode==='create'?'Save chore':editor.mode==='future'?'Save future changes':'Save changes'}</button></div>
     </form></dialog>}
+    <div className="family-chore-swipe-surface" aria-label="Swipe to change chore dates"
+      onPointerDown={swipeStart} onPointerMove={swipeMove} onPointerUp={event=>swipeEnd(event)}
+      onPointerCancel={event=>swipeEnd(event,true)}
+      onClickCapture={event=>{if(suppressSwipeClick.current&&event.detail>0){suppressSwipeClick.current=false;event.preventDefault();event.stopPropagation()}}}>
     {loading&&!data&&<p role="status" className="family-chore-empty">Loading chores…</p>}
-    {data&&groups.length===0&&<p className="family-chore-empty">{mayManage?'Add family profiles to assign chores.':'No chores assigned to your profile.'}</p>}
-    {data&&groups.length>0&&<div className="family-chore-board">
-      {groups.map((group,i)=>{
+    {data&&visibleGroups.length===0&&<p className="family-chore-empty">{mayManage?'Add family profiles to assign chores.':'No chores to display.'}</p>}
+    {data&&visibleGroups.length>0&&<div className="family-chore-board">
+      {visibleGroups.map((group,i)=>{
         const completeCount=group.rows.filter(r=>r.completedAt!==null).length
         const dates=[...new Set(group.rows.map(r=>r.date))].sort()
         return <article key={(group.retired?'retired':'person')+':'+group.id+':'+i} className="family-chore-person" style={avatarStyle(group.color)}>
@@ -399,5 +471,6 @@ export default function FamilyChores({permissionKey,canManage,canComplete,create
         </article>
       })}
     </div>}
+    </div>
   </section>
 }
