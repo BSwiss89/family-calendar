@@ -5,6 +5,11 @@ import { getHomeWeatherScene, type HomeWeatherPeriod } from './homeWeatherScene'
 import {
   readHomeWidgetLayout,
   saveHomeWidgetLayout,
+  normalizeHomeWidgetLayout,
+  layoutDesktopHomeWidgets,
+  HOME_WIDGET_IDS,
+  type DesktopHomeWidgetWidth,
+  type DesktopWidgetPlacement,
   type HomeWidgetId,
   type HomeWidgetSize,
   type HomeWidgetWidth,
@@ -24,6 +29,9 @@ import {
 import { createPortal } from 'react-dom'
 import './App.css'
 import './homeWeatherAtmosphere.css'
+import './homeDashboardRefresh.css'
+import './calendarAppearance.css'
+import { DEFAULT_CALENDAR_APPEARANCE, readCalendarAppearance, saveCalendarAppearance, applyCalendarAppearance, type CalendarAppearance } from './calendarAppearance'
 import { arneySpeechAvailable, beginArneySpeech, getArneySpeechDiagnostics, speakArneyReply, stopArneyReply } from './arneySpeech'
 import { arneyLocalSpeechAvailable, beginArneyLocalSpeech } from './arneyLocalSpeech'
 import { describeArneyError, describeArneyIntent, describeArneyPreview, shouldSpeakArneyReply, type ArneyReply } from './arneyResponses'
@@ -605,44 +613,66 @@ type HomeWeatherData = {
   period: HomeWeatherPeriod
 }
 
-function HomeWeatherArtwork({
-  theme,
-  period,
-}: {
-  theme: string
-  period: HomeWeatherPeriod
-}) {
-  const isNight = period === 'night'
-  const isCloudy = theme === 'weather-theme-cloudy'
-  const isRain = theme === 'weather-theme-rain'
-  const isStorm = theme === 'weather-theme-storm'
-  const isSnow = theme === 'weather-theme-snow'
-  const isSleet = theme === 'weather-theme-sleet'
-  const showCloud = isCloudy || isRain || isStorm || isSnow || isSleet
-  return (
-    <div className={`home-weather-artwork ${theme}`} aria-hidden="true">
-      {isNight && <div className="weather-art-moon" />}
-      {!isNight && (theme === 'weather-theme-sunny' || isCloudy) && (
-        <div className={isCloudy ? 'weather-art-sun weather-art-sun-behind' : 'weather-art-sun'} />
-      )}
-      {showCloud && <div className="weather-art-cloud weather-art-cloud-main" />}
-      {(isRain || isStorm || isSleet) && (
-        <div className="weather-art-rain">
-          <span /><span /><span /><span />
-        </div>
-      )}
-      {(isSnow || isSleet) && (
-        <div className="weather-art-snow">
-          <span>❄</span><span>❄</span><span>❄</span>
-        </div>
-      )}
-      {isStorm && <div className="weather-art-lightning">⚡</div>}
-      {theme === 'weather-theme-fog' && (
-        <div className="weather-art-fog"><span /><span /><span /></div>
-      )}
-    </div>
-  )
+function HomeWeatherArtwork({ theme,period }: { theme:string;period:HomeWeatherPeriod }) {
+  const night=period==='night',rain=theme==='weather-theme-rain',storm=theme==='weather-theme-storm'
+  const snow=theme==='weather-theme-snow',sleet=theme==='weather-theme-sleet',fog=theme==='weather-theme-fog'
+  const cloudy=theme==='weather-theme-cloudy',cloud=cloudy||rain||storm||snow||sleet
+  const heavy=rain||storm||sleet||night
+  const cloudShape='M25 116 C8 114 8 89 28 83 C22 60 43 46 64 53 C66 26 97 18 117 38 C140 19 170 35 176 56 C198 41 223 56 224 76 C247 69 268 85 265 103 C282 104 290 116 276 128 L41 128 C31 128 25 123 25 116 Z'
+  return <div className={`home-weather-artwork weather-scene-art ${theme}`} aria-hidden="true">
+    <svg viewBox="0 0 320 180" className="weather-scene-svg" focusable="false" aria-hidden="true">
+      <defs>
+        <radialGradient id="fc-weather-sun"><stop stopColor="#fffdf0"/><stop offset=".68" stopColor="#ffe69a"/><stop offset="1" stopColor="#ffc35b"/></radialGradient>
+        <radialGradient id="fc-weather-glow"><stop stopColor="#fff4b0" stopOpacity=".5"/><stop offset="1" stopColor="#fff4b0" stopOpacity="0"/></radialGradient>
+        <linearGradient id="fc-weather-cloud-light" x2="0" y2="1"><stop stopColor="#fffef9"/><stop offset=".45" stopColor="#edf6fb"/><stop offset="1" stopColor="#93b1c8"/></linearGradient>
+        <linearGradient id="fc-weather-cloud-dark" x2="0" y2="1"><stop stopColor="#9eafc3"/><stop offset=".5" stopColor="#61768e"/><stop offset="1" stopColor="#263b53"/></linearGradient>
+        <linearGradient id="fc-weather-drop" x2=".2" y2="1"><stop stopColor="#e0f5ff" stopOpacity=".15"/><stop offset="1" stopColor="#d6f3ff" stopOpacity=".95"/></linearGradient>
+        <linearGradient id="fc-weather-fog"><stop stopColor="#f0fafb" stopOpacity="0"/><stop offset=".5" stopColor="#e2edf1" stopOpacity=".84"/><stop offset="1" stopColor="#f0fafb" stopOpacity="0"/></linearGradient>
+      </defs>
+      {night&&<>
+        {Array.from({length:14},(_,i)=><circle key={i} cx={16+(i*53)%287} cy={12+(i*29)%75} r={i%3===0?1.5:.8} fill="#d5e9ff" opacity={.35+(i%4)*.13}/>)}
+        <circle cx="86" cy="55" r="34" fill="#d3e3fb" opacity=".18"/>
+        <path d="M86 24a32 32 0 1 0 34 41 29 29 0 0 1-34-41z" fill="#eaf3fb"/>
+        <circle cx="62" cy="57" r="5" fill="#b9c9df" opacity=".65"/>
+      </>}
+      {!night&&(theme==='weather-theme-sunny'||cloudy)&&<>
+        <circle cx={cloudy?88:160} cy={cloudy?52:90} r="78" fill="url(#fc-weather-glow)"/>
+        <circle cx={cloudy?88:160} cy={cloudy?52:90} r={cloudy?34:49} fill="url(#fc-weather-sun)"/>
+      </>}
+      {cloud&&<>
+        <g transform="translate(62 3) scale(.75)" opacity={heavy ? .68 : .75}><path d={cloudShape} fill={heavy?'#73869d':'#c3d9e6'}/></g>
+        <g transform={rain||storm||sleet||snow?'translate(13 -12) scale(.94)':'translate(0 7)'}>
+          <path d={cloudShape} fill={heavy?'url(#fc-weather-cloud-dark)':'url(#fc-weather-cloud-light)'}/>
+          <path d="M42 88c-4-19 12-34 30-31 8-22 33-26 52-12 18-15 43-7 52 11 14-8 34-2 43 13" stroke={heavy?'#b6c7d8':'#ffffff'} opacity={heavy ? .24 : .6} strokeWidth="10" fill="none" strokeLinecap="round"/>
+          <path d="M38 114c33 12 60 4 87 8 42 6 79 0 127-9" stroke={heavy?'#263950':'#9fb8ca'} opacity=".48" strokeWidth="8" fill="none" strokeLinecap="round"/>
+        </g>
+      </>}
+      {(rain||storm||sleet)&&<g className="weather-scene-rain">
+        {Array.from({length:storm?34:26},(_,i)=>{
+          const x=38+(i*47)%253,y=118+(i*13)%45,len=12+(i*7)%18
+          return <line key={i} x1={x} y1={y} x2={x-8} y2={y+len} stroke="url(#fc-weather-drop)" strokeWidth={i%4===0?2.4:1.5} strokeLinecap="round"/>
+        })}
+      </g>}
+      {(snow||sleet)&&<g className="weather-scene-snow">
+        {Array.from({length:18},(_,i)=>{
+          const x=32+(i*43)%258,y=115+(i*19)%62,r=1.6+(i%3)*.9
+          return <g key={i} transform={`translate(${x} ${y})`} fill="#f8fcff" opacity={.63+(i%4)*.11}>
+            <circle r={r}/>{snow&&i%3===0&&<path d="M-5 0H5M0 -5V5M-3.5 -3.5l7 7M3.5 -3.5l-7 7" stroke="#fff" strokeWidth="1.2" strokeLinecap="round"/>}
+          </g>
+        })}
+      </g>}
+      {storm&&<path d="M173 107l-22 31h16l-10 35 35-43h-19l11-23z" fill="#fff5a3" stroke="#fcce69" strokeWidth="1.5" strokeLinejoin="round"/>}
+      {fog&&<>
+        <g opacity=".45"><path d={cloudShape} fill="#b0c5d4" transform="translate(15 -14) scale(.9)"/></g>
+        {[72,96,121,147].map((y,i)=><path key={y} d={`M-10 ${y} Q70 ${y-14} 150 ${y} T330 ${y-2}`} stroke="url(#fc-weather-fog)" strokeWidth={13+i*2} fill="none" opacity={.52+i*.1} strokeLinecap="round"/>)}
+      </>}
+    </svg>
+  </div>
 }
+function homeWeatherLabel(theme:string){
+  return ({'weather-theme-sunny':'Sunny','weather-theme-night':'Clear night','weather-theme-cloudy':'Cloudy','weather-theme-rain':'Rain','weather-theme-storm':'Thunderstorms','weather-theme-snow':'Snow','weather-theme-sleet':'Freezing precipitation','weather-theme-fog':'Fog'} as Record<string,string>)[theme]??'Weather'
+}
+
 function DayWeather({
   date,
 }: {
@@ -1152,6 +1182,7 @@ function HomeWeather() {
                 <strong className="home-weather-temperature">
                   {weather.temperature}{'\u00B0'}
                 </strong>
+                <span className="home-weather-condition-label">{homeWeatherLabel(weather.theme)}</span>
               </div>
             </div>
 
@@ -1377,7 +1408,10 @@ type SortableHomeWidgetProps = {
   order: number
   className: string
   height: HomeWidgetSize
-  width: HomeWidgetWidth
+  width: HomeWidgetWidth | DesktopHomeWidgetWidth
+  placement?: DesktopWidgetPlacement
+  canCustomize?: boolean
+  hiddenFromDashboard?: boolean
   onEnterEdit: () => void
   onCycleHeight: () => void
   onToggleWidth: () => void
@@ -1391,6 +1425,9 @@ function SortableHomeWidget({
   className,
   height,
   width,
+  placement,
+  canCustomize=true,
+  hiddenFromDashboard=false,
   onEnterEdit,
   onCycleHeight,
   onToggleWidth,
@@ -1406,7 +1443,7 @@ function SortableHomeWidget({
     isDragging,
   } = useSortable({
     id,
-    disabled: !enabled,
+    disabled: !enabled||hiddenFromDashboard,
   })
   const holdTimerRef = useRef<number | null>(null)
   const pointerStartRef = useRef({ x: 0, y: 0, pointerId: -1 })
@@ -1419,7 +1456,7 @@ function SortableHomeWidget({
   useEffect(() => cancelHold, [cancelHold])
 
   function beginHold(event: PointerEvent<HTMLElement>) {
-    if (event.button !== 0 || !event.isPrimary) return
+    if (!canCustomize || event.button !== 0 || !event.isPrimary) return
     // Normal card links, forms, and actions keep their regular tap/press behavior.
     const target = event.target as Element
     if (target.closest('button, a, input, textarea, select, [role="button"], [contenteditable], [data-home-no-hold]')) {
@@ -1450,7 +1487,8 @@ function SortableHomeWidget({
     <section
       ref={setNodeRef}
       className={className}
-      tabIndex={enabled ? undefined : 0}
+      hidden={hiddenFromDashboard}
+      tabIndex={enabled||hiddenFromDashboard ? undefined : 0}
       onPointerDown={enabled ? undefined : beginHold}
       onPointerMove={enabled ? undefined : moveHold}
       onPointerUp={cancelHold}
@@ -1460,7 +1498,7 @@ function SortableHomeWidget({
         if (holdTimerRef.current !== null) event.preventDefault()
       }}
       onKeyDown={enabled ? undefined : (event) => {
-        if (event.target !== event.currentTarget) return
+        if (!canCustomize || event.target !== event.currentTarget) return
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           onEnterEdit()
@@ -1468,6 +1506,8 @@ function SortableHomeWidget({
       }}
       style={{
         order,
+        gridColumn: placement ? `${placement.column} / span ${placement.columns}` : undefined,
+        gridRow: placement ? `${placement.row} / span ${placement.rows}` : undefined,
         transform: CSS.Transform.toString(transform),
         transition,
         opacity: isDragging ? 0.72 : 1,
@@ -1946,6 +1986,10 @@ useEffect(() => {
   return () => { cancelled = true }
 }, [])
 
+  const [appearance,setAppearance]=useState<CalendarAppearance>(readCalendarAppearance)
+  const [appearanceOpen,setAppearanceOpen]=useState(false)
+  useLayoutEffect(()=>{applyCalendarAppearance(appearance);saveCalendarAppearance(appearance)},[appearance])
+  useEffect(()=>{if(!mobileSettingsOpen)setAppearanceOpen(false)},[mobileSettingsOpen])
   const [initialHomeLayout] = useState(readHomeWidgetLayout)
   const [homeWeatherSize, setHomeWeatherSize] =
     useState<HomeWidgetSize>(initialHomeLayout.sizes.weather)
@@ -1963,6 +2007,34 @@ useEffect(() => {
     useState<HomeWidgetId[]>(initialHomeLayout.order)
   const [homeWidgetWidths, setHomeWidgetWidths] =
     useState(initialHomeLayout.widths)
+  const [desktopHomeSizes,setDesktopHomeSizes]=useState(initialHomeLayout.desktopSizes)
+  const [desktopHomeWidths,setDesktopHomeWidths]=useState(initialHomeLayout.desktopWidths)
+  const [hiddenHomeWidgets,setHiddenHomeWidgets]=useState(initialHomeLayout.hidden)
+  const [desktopHome,setDesktopHome]=useState(()=>window.matchMedia('(min-width: 761px)').matches)
+  useEffect(()=>{
+    const query=window.matchMedia('(min-width: 761px)')
+    const changed=()=>setDesktopHome(query.matches)
+    query.addEventListener('change',changed)
+    return()=>query.removeEventListener('change',changed)
+  },[])
+  const visibleHomeWidgets=homeWidgetOrder.filter(id=>!hiddenHomeWidgets.includes(id))
+  const desktopHomeLayout=layoutDesktopHomeWidgets({order:homeWidgetOrder,sizes:initialHomeLayout.sizes,widths:homeWidgetWidths,
+    desktopSizes:desktopHomeSizes,desktopWidths:desktopHomeWidths,hidden:hiddenHomeWidgets})
+  const shownHomeSize=(id:HomeWidgetId,mobile:HomeWidgetSize)=>desktopHome?desktopHomeSizes[id]:mobile
+  const shownHomeWidth=(id:HomeWidgetId)=>desktopHome?desktopHomeWidths[id]:homeWidgetWidths[id]
+  const cycleHomeSize=(height:HomeWidgetSize):HomeWidgetSize=>height==='small'?'medium':height==='medium'?'large':'small'
+  function cycleDesktopHomeSize(id:HomeWidgetId){setDesktopHomeSizes(current=>({...current,[id]:cycleHomeSize(current[id])}))}
+  function toggleHomeWidth(id:HomeWidgetId){
+    if(desktopHome)setDesktopHomeWidths(current=>({...current,[id]:current[id]==='third'?'half':current[id]==='half'?'full':'third'}))
+    else setHomeWidgetWidths(current=>({...current,[id]:current[id]==='half'?'full':'half'}))
+  }
+  function toggleHomeWidget(id:HomeWidgetId){setHiddenHomeWidgets(current=>current.includes(id)?current.filter(widget=>widget!==id):[...current,id])}
+  function resetHomeLayout(){
+    const reset=normalizeHomeWidgetLayout(null)
+    setHomeWidgetOrder(reset.order);setHiddenHomeWidgets(reset.hidden)
+    if(desktopHome){setDesktopHomeSizes(reset.desktopSizes);setDesktopHomeWidths(reset.desktopWidths)}
+    else {setHomeWeatherSize(reset.sizes.weather);setHomeTodaySize(reset.sizes.today);setHomeUpcomingSize(reset.sizes.upcoming);setHomeNotesSize(reset.sizes.notes);setHomeMealsSize(reset.sizes.meals);setHomeListsSize(reset.sizes.lists);setHomeWidgetWidths(reset.widths)}
+  }
 
   useEffect(() => {
     saveHomeWidgetLayout({
@@ -1976,6 +2048,7 @@ useEffect(() => {
         lists: homeListsSize,
       },
       widths: homeWidgetWidths,
+      desktopSizes:desktopHomeSizes,desktopWidths:desktopHomeWidths,hidden:hiddenHomeWidgets,
     })
   }, [
     homeWidgetOrder,
@@ -1985,7 +2058,7 @@ useEffect(() => {
     homeNotesSize,
     homeMealsSize,
     homeListsSize,
-    homeWidgetWidths,
+    homeWidgetWidths,desktopHomeSizes,desktopHomeWidths,hiddenHomeWidgets,
   ])
 
 const [mealsView, setMealsView] =
@@ -15800,15 +15873,17 @@ createPortal(
 </div>
     </div>
 {isEditingHome && (
-  <button
-    type="button"
-    className="home-edit-done-button"
-    onClick={() => {
-      setIsEditingHome(false)
-    }}
-  >
-    Done Editing
-  </button>
+  <div className="home-customization-bar">
+    <div className="home-widget-visibility" aria-label="Choose Home widgets">
+      <strong>Widgets</strong>
+      {HOME_WIDGET_IDS.map(id=><button type="button" key={id} aria-pressed={!hiddenHomeWidgets.includes(id)}
+        onClick={()=>toggleHomeWidget(id)}>{id==='today'?'Today':id==='meals'?'Meals':id.charAt(0).toUpperCase()+id.slice(1)}</button>)}
+    </div>
+    <div className="home-customization-actions">
+      <button type="button" onClick={resetHomeLayout}>Reset layout</button>
+      <button type="button" className="home-edit-done-button" onClick={()=>setIsEditingHome(false)}>Done Editing</button>
+    </div>
+  </div>
 )}
 
 <DndContext
@@ -15817,36 +15892,31 @@ createPortal(
   onDragEnd={handleHomeWidgetDragEnd}
 >
   <SortableContext
-  items={homeWidgetOrder}
+  items={visibleHomeWidgets}
   strategy={rectSortingStrategy}
 >
 
     <div
-  className={`home-widget-grid ${
-    isEditingHome
-      ? 'home-widget-grid-editing'
-      : ''
-  }`}
-
+  className={`home-widget-grid ${isEditingHome?'home-widget-grid-editing':''}${desktopHome?' home-widget-grid-desktop':''}`}
+  style={desktopHome?{ '--home-grid-rows':desktopHomeLayout.rows } as CSSProperties:undefined}
 >
+  {visibleHomeWidgets.length===0&&<div className="home-empty-dashboard">No widgets shown. {canManageRoutineSettings&&<button type="button" onClick={()=>{if(!protectOwnerSettings||settingsToken)setIsEditingHome(true);else setMobileSettingsOpen(true)}}>Customize Home</button>}</div>}
      
   <SortableHomeWidget
   id="weather"
   enabled={isEditingHome}
+  hiddenFromDashboard={hiddenHomeWidgets.includes('weather')}
+  canCustomize={canManageRoutineSettings}
+  placement={desktopHome?desktopHomeLayout.placements.weather:undefined}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'weather'
   )}
-  height={homeWeatherSize}
-  width={homeWidgetWidths.weather}
-  onCycleHeight={() => setHomeWeatherSize((current) =>
-    current === 'small' ? 'medium' : current === 'medium' ? 'large' : 'small'
-  )}
-  onToggleWidth={() => setHomeWidgetWidths((current) => ({
-    ...current,
-    weather: current.weather === 'half' ? 'full' : 'half',
-  }))}
-  className={`home-widget home-widget-weather home-widget-size-${homeWeatherSize} home-widget-width-${homeWidgetWidths.weather}`}
+  height={shownHomeSize('weather',homeWeatherSize)}
+  width={shownHomeWidth('weather')}
+  onCycleHeight={() => desktopHome?cycleDesktopHomeSize('weather'):setHomeWeatherSize(cycleHomeSize)}
+  onToggleWidth={() => toggleHomeWidth('weather')}
+  className={`home-widget home-widget-weather home-widget-size-${shownHomeSize('weather',homeWeatherSize)} home-widget-width-${shownHomeWidth('weather')}`}
 >
 
 
@@ -15856,20 +15926,18 @@ createPortal(
      <SortableHomeWidget
   id="today"
   enabled={isEditingHome}
+  hiddenFromDashboard={hiddenHomeWidgets.includes('today')}
+  canCustomize={canManageRoutineSettings}
+  placement={desktopHome?desktopHomeLayout.placements.today:undefined}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'today'
   )}
-  height={homeTodaySize}
-  width={homeWidgetWidths.today}
-  onCycleHeight={() => setHomeTodaySize((current) =>
-    current === 'small' ? 'medium' : current === 'medium' ? 'large' : 'small'
-  )}
-  onToggleWidth={() => setHomeWidgetWidths((current) => ({
-    ...current,
-    today: current.today === 'half' ? 'full' : 'half',
-  }))}
-  className={`home-widget home-widget-today home-widget-size-${homeTodaySize} home-widget-width-${homeWidgetWidths.today}`}
+  height={shownHomeSize('today',homeTodaySize)}
+  width={shownHomeWidth('today')}
+  onCycleHeight={() => desktopHome?cycleDesktopHomeSize('today'):setHomeTodaySize(cycleHomeSize)}
+  onToggleWidth={() => toggleHomeWidth('today')}
+  className={`home-widget home-widget-today home-widget-size-${shownHomeSize('today',homeTodaySize)} home-widget-width-${shownHomeWidth('today')}`}
 >
 
         <div className="home-widget-heading">
@@ -15959,20 +16027,18 @@ createPortal(
       <SortableHomeWidget
   id="upcoming"
   enabled={isEditingHome}
+  hiddenFromDashboard={hiddenHomeWidgets.includes('upcoming')}
+  canCustomize={canManageRoutineSettings}
+  placement={desktopHome?desktopHomeLayout.placements.upcoming:undefined}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'upcoming'
   )}
-  height={homeUpcomingSize}
-  width={homeWidgetWidths.upcoming}
-  onCycleHeight={() => setHomeUpcomingSize((current) =>
-    current === 'small' ? 'medium' : current === 'medium' ? 'large' : 'small'
-  )}
-  onToggleWidth={() => setHomeWidgetWidths((current) => ({
-    ...current,
-    upcoming: current.upcoming === 'half' ? 'full' : 'half',
-  }))}
-  className={`home-widget home-widget-upcoming home-widget-size-${homeUpcomingSize} home-widget-width-${homeWidgetWidths.upcoming}`}
+  height={shownHomeSize('upcoming',homeUpcomingSize)}
+  width={shownHomeWidth('upcoming')}
+  onCycleHeight={() => desktopHome?cycleDesktopHomeSize('upcoming'):setHomeUpcomingSize(cycleHomeSize)}
+  onToggleWidth={() => toggleHomeWidth('upcoming')}
+  className={`home-widget home-widget-upcoming home-widget-size-${shownHomeSize('upcoming',homeUpcomingSize)} home-widget-width-${shownHomeWidth('upcoming')}`}
 >
 
         <div className="home-widget-heading">
@@ -16068,20 +16134,18 @@ createPortal(
       <SortableHomeWidget
   id="notes"
   enabled={isEditingHome}
+  hiddenFromDashboard={hiddenHomeWidgets.includes('notes')}
+  canCustomize={canManageRoutineSettings}
+  placement={desktopHome?desktopHomeLayout.placements.notes:undefined}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'notes'
   )}
-  height={homeNotesSize}
-  width={homeWidgetWidths.notes}
-  onCycleHeight={() => setHomeNotesSize((current) =>
-    current === 'small' ? 'medium' : current === 'medium' ? 'large' : 'small'
-  )}
-  onToggleWidth={() => setHomeWidgetWidths((current) => ({
-    ...current,
-    notes: current.notes === 'half' ? 'full' : 'half',
-  }))}
-  className={`home-widget home-widget-notes home-widget-size-${homeNotesSize} home-widget-width-${homeWidgetWidths.notes}`}
+  height={shownHomeSize('notes',homeNotesSize)}
+  width={shownHomeWidth('notes')}
+  onCycleHeight={() => desktopHome?cycleDesktopHomeSize('notes'):setHomeNotesSize(cycleHomeSize)}
+  onToggleWidth={() => toggleHomeWidth('notes')}
+  className={`home-widget home-widget-notes home-widget-size-${shownHomeSize('notes',homeNotesSize)} home-widget-width-${shownHomeWidth('notes')}`}
 >
 
         <div className="home-widget-heading">
@@ -16094,20 +16158,18 @@ createPortal(
       <SortableHomeWidget
   id="meals"
   enabled={isEditingHome}
+  hiddenFromDashboard={hiddenHomeWidgets.includes('meals')}
+  canCustomize={canManageRoutineSettings}
+  placement={desktopHome?desktopHomeLayout.placements.meals:undefined}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'meals'
   )}
-  height={homeMealsSize}
-  width={homeWidgetWidths.meals}
-  onCycleHeight={() => setHomeMealsSize((current) =>
-    current === 'small' ? 'medium' : current === 'medium' ? 'large' : 'small'
-  )}
-  onToggleWidth={() => setHomeWidgetWidths((current) => ({
-    ...current,
-    meals: current.meals === 'half' ? 'full' : 'half',
-  }))}
-  className={`home-widget home-widget-meals home-widget-size-${homeMealsSize} home-widget-width-${homeWidgetWidths.meals}`}
+  height={shownHomeSize('meals',homeMealsSize)}
+  width={shownHomeWidth('meals')}
+  onCycleHeight={() => desktopHome?cycleDesktopHomeSize('meals'):setHomeMealsSize(cycleHomeSize)}
+  onToggleWidth={() => toggleHomeWidth('meals')}
+  className={`home-widget home-widget-meals home-widget-size-${shownHomeSize('meals',homeMealsSize)} home-widget-width-${shownHomeWidth('meals')}`}
 >
 
         <div className="home-widget-heading">
@@ -16194,20 +16256,18 @@ createPortal(
       <SortableHomeWidget
   id="lists"
   enabled={isEditingHome}
+  hiddenFromDashboard={hiddenHomeWidgets.includes('lists')}
+  canCustomize={canManageRoutineSettings}
+  placement={desktopHome?desktopHomeLayout.placements.lists:undefined}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'lists'
   )}
-  height={homeListsSize}
-  width={homeWidgetWidths.lists}
-  onCycleHeight={() => setHomeListsSize((current) =>
-    current === 'small' ? 'medium' : current === 'medium' ? 'large' : 'small'
-  )}
-  onToggleWidth={() => setHomeWidgetWidths((current) => ({
-    ...current,
-    lists: current.lists === 'half' ? 'full' : 'half',
-  }))}
-  className={`home-widget home-widget-lists home-widget-size-${homeListsSize} home-widget-width-${homeWidgetWidths.lists}`}
+  height={shownHomeSize('lists',homeListsSize)}
+  width={shownHomeWidth('lists')}
+  onCycleHeight={() => desktopHome?cycleDesktopHomeSize('lists'):setHomeListsSize(cycleHomeSize)}
+  onToggleWidth={() => toggleHomeWidth('lists')}
+  className={`home-widget home-widget-lists home-widget-size-${shownHomeSize('lists',homeListsSize)} home-widget-width-${shownHomeWidth('lists')}`}
 >
 
         <div className="home-widget-heading">
@@ -16328,6 +16388,24 @@ createPortal(
         {settingsError&&<p role="alert">{settingsError}</p>}
       </form> : <>
       <p>Manage your family calendar preferences.</p>
+      {canManageRoutineSettings&&<section className="calendar-appearance-settings">
+        <button type="button" className="mobile-settings-option" aria-expanded={appearanceOpen} onClick={()=>setAppearanceOpen(open=>!open)}>Appearance <span aria-hidden="true">›</span></button>
+        {appearanceOpen&&<div className="calendar-appearance-controls">
+          <p>Choose a base color and display mode for this device.</p>
+          <div className="calendar-appearance-modes" aria-label="Display mode">
+            {(['light','dark'] as const).map(mode=><button key={mode} type="button" aria-pressed={appearance.mode===mode}
+              onClick={()=>setAppearance(current=>({...current,mode}))}>{mode==='light'?'Light':'Dark'}</button>)}
+          </div>
+          <label>Base color <input type="color" aria-label="Base color" value={appearance.baseColor}
+            onChange={event=>setAppearance(current=>({...current,baseColor:event.target.value}))}/></label>
+          <div className="calendar-appearance-swatches" aria-label="Base color presets">
+            {[['Warm cream','#efe7da'],['Sage','#d7e5d4'],['Sky blue','#d5e6f4'],['Rose','#f2dce3'],['Soft slate','#e1e5ed']].map(([name,color])=><button key={color} type="button" aria-label={name} title={name}
+              aria-pressed={appearance.baseColor===color} style={{backgroundColor:color}}
+              onClick={()=>setAppearance(current=>({...current,baseColor:color}))}/>)}
+          </div>
+          <button type="button" className="mobile-settings-option" onClick={()=>setAppearance({...DEFAULT_CALENDAR_APPEARANCE})}>Reset appearance</button>
+        </div>}
+      </section>}
       {protectOwnerSettings&&<section className="family-member-access-member">
         <button type="button" className="mobile-settings-option" onClick={()=>{setSettingsPinEdit(!settingsPinEdit);setNewSettingsPin('');setConfirmSettingsPin('');setSettingsError('')}}>Settings PIN · {settingsPinEnabled?'On':'Off'} <span aria-hidden="true">›</span></button>
         {settingsPinEdit&&<div className="family-member-access-password">
