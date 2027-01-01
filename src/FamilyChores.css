@@ -196,11 +196,26 @@
   }
 }
 
-/* Swipes are scoped to the task board, not the separately scrollable pills
-   or the editor. Vertical scrolling and pinch zoom remain available. */
+/* Date swipes belong to the page; the independently scrollable pills and
+   editor are excluded. Vertical scrolling and pinch zoom remain available. */
 .family-chore-swipe-surface { display: flex; flex-direction: column; flex: 1 0 auto; min-width: 0; touch-action: pan-y pinch-zoom; }
+.family-chores-heading, .family-chore-toolbar, .family-chore-error { touch-action: pan-y pinch-zoom; }
 .family-chore-people-pills { display: none; }
 @media (max-width: 760px) {
   .family-chore-people-pills.calendar-mobile-avatar-strip { display: flex; flex: 0 0 auto; margin: 0 0 14px; padding: 0; width: 100%; height: 34px; max-width: 100%; touch-action: pan-x; }
   .family-chores-page .family-chore-people-pills .calendar-mobile-avatar-button { padding: 2px; border-radius: 999px; width: 65px; min-width: 65px; height: 32px; min-height: 32px; flex: 0 0 65px; transform: none; }
+}
+
+@media (max-width: 760px) {
+  /* Fill the screen even when the selected Person has only one task or none.
+     The blank area below the cards belongs to the same swipe surface. The
+     app's fixed bottom navigation keeps its own gestures and safe spacing. */
+  .people-page.family-chores-page {
+    min-height: calc(100vh - 118px);
+    min-height: calc(100dvh - 118px);
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 0;
+  }
+  .family-chore-swipe-surface { flex: 1 0 auto; padding-bottom: 20px; }
 }
