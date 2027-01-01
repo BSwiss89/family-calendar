@@ -100,6 +100,7 @@ export default function FamilyChores({permissionKey,linkedPersonId,canManage,can
   // null means use the linked profile (or first family member) as the
   // initial phone filter; an explicit [] means All, as on Calendar.
   const [peopleFilter,setPeopleFilter]=useState<{key:string;ids:number[]}|null>(null)
+  const pageRef=useRef<HTMLElement>(null)
   const swipeRef=useRef<{id:number;x:number;y:number;horizontal:boolean}|null>(null)
   const suppressSwipeClick=useRef(false)
   const [anchor,setAnchor]=useState<string|null>(null)
@@ -128,6 +129,21 @@ export default function FamilyChores({permissionKey,linkedPersonId,canManage,can
     :initialPerson?[initialPerson.id]:[]
   const choosePeople=(ids:number[])=>{setPeopleFilter({key:permissionKey,ids});setOpenOptions(null)}
 
+  useEffect(()=>{
+    const page=pageRef.current
+    if(!page)return
+    // The root padding itself has auto touch-action so the native pill strip
+    // can still pan horizontally. Cancel browser handling of a deliberate
+    // page swipe there, but never cancel vertical scrolling or pill gestures.
+    const guardPageSwipe=(event:TouchEvent)=>{
+      const start=swipeRef.current
+      if(!start||event.touches.length!==1||!event.cancelable)return
+      const point=event.touches[0],dx=Math.abs(point.clientX-start.x),dy=Math.abs(point.clientY-start.y)
+      if(dx>12&&dx>dy*1.4)event.preventDefault()
+    }
+    page.addEventListener('touchmove',guardPageSwipe,{passive:false})
+    return()=>page.removeEventListener('touchmove',guardPageSwipe)
+  },[])
   useEffect(()=>{
     const query=window.matchMedia('(max-width: 760px)')
     const change=()=>setMobile(query.matches)
@@ -223,13 +239,17 @@ export default function FamilyChores({permissionKey,linkedPersonId,canManage,can
     if(!data)return
     setAnchor(shift(anchor??data.today,days));setOpenOptions(null)
   }
-  function swipeStart(event:PointerEvent<HTMLDivElement>){
+  function swipeStart(event:PointerEvent<HTMLElement>){
     suppressSwipeClick.current=false
     if(!event.isPrimary||event.button!==0||!['touch','pen'].includes(event.pointerType))return
+    swipeRef.current=null
+    // The date gesture belongs to the page, except independently scrollable
+    // People pills and the native modal. Taps on normal controls remain taps.
+    if((event.target as HTMLElement).closest('.family-chore-people-pills, dialog'))return
     if(!data||busy||loading||editor)return
     swipeRef.current={id:event.pointerId,x:event.clientX,y:event.clientY,horizontal:false}
   }
-  function swipeMove(event:PointerEvent<HTMLDivElement>){
+  function swipeMove(event:PointerEvent<HTMLElement>){
     const start=swipeRef.current
     if(!start||start.id!==event.pointerId||start.horizontal)return
     const dx=Math.abs(event.clientX-start.x),dy=Math.abs(event.clientY-start.y)
@@ -241,7 +261,7 @@ export default function FamilyChores({permissionKey,linkedPersonId,canManage,can
       try{event.currentTarget.setPointerCapture(event.pointerId)}catch{}
     }
   }
-  function swipeEnd(event:PointerEvent<HTMLDivElement>,cancelled=false){
+  function swipeEnd(event:PointerEvent<HTMLElement>,cancelled=false){
     const start=swipeRef.current
     if(!start||start.id!==event.pointerId)return
     swipeRef.current=null
@@ -348,7 +368,10 @@ export default function FamilyChores({permissionKey,linkedPersonId,canManage,can
   }
 
   const d=editor&&editor.mode!=='edit'?editor.draft:null
-  return <section className="people-page family-chores-page" aria-label="Family chores">
+  return <section ref={pageRef} className="people-page family-chores-page" aria-label="Family chores"
+    onPointerDown={swipeStart} onPointerMove={swipeMove} onPointerUp={event=>swipeEnd(event)}
+    onPointerCancel={event=>swipeEnd(event,true)}
+    onClickCapture={event=>{if(suppressSwipeClick.current&&event.detail>0){suppressSwipeClick.current=false;event.preventDefault();event.stopPropagation()}}}>
     <header className="family-chores-heading">
       <div><h2>Chores</h2><p>Family tasks and routines</p></div>
     </header>
@@ -445,10 +468,7 @@ export default function FamilyChores({permissionKey,linkedPersonId,canManage,can
       <div className="family-chore-editor-actions"><button type="button" disabled={busy} onClick={closeEditor}>Cancel</button>
         <button type="submit" className="family-chore-primary" disabled={busy||loading}>{busy?'Saving…':editor.mode==='create'?'Save chore':editor.mode==='future'?'Save future changes':'Save changes'}</button></div>
     </form></dialog>}
-    <div className="family-chore-swipe-surface" aria-label="Swipe to change chore dates"
-      onPointerDown={swipeStart} onPointerMove={swipeMove} onPointerUp={event=>swipeEnd(event)}
-      onPointerCancel={event=>swipeEnd(event,true)}
-      onClickCapture={event=>{if(suppressSwipeClick.current&&event.detail>0){suppressSwipeClick.current=false;event.preventDefault();event.stopPropagation()}}}>
+    <div className="family-chore-swipe-surface">
     {loading&&!data&&<p role="status" className="family-chore-empty">Loading chores…</p>}
     {data&&visibleGroups.length===0&&<p className="family-chore-empty">{mayManage?'Add family profiles to assign chores.':'No chores to display.'}</p>}
     {data&&visibleGroups.length>0&&<div className="family-chore-board">
