@@ -7,6 +7,9 @@ import {
   readHomeWidgetLayout,
   saveHomeWidgetLayout,
   layoutDesktopHomeWidgets,
+  layoutResizableDesktopHomeWidgets,
+  resizeDesktopHomeWidget,
+  DESKTOP_HOME_UNITS,
 } from '../src/homeWidgetLayout.ts'
 import { normalizeCalendarAppearance, calendarAppearancePalette, readCalendarAppearance, saveCalendarAppearance } from '../src/calendarAppearance.ts'
 
@@ -221,4 +224,47 @@ test('appearance validates stored color/mode, gives a dark canvas and preserves 
     saveCalendarAppearance({baseColor:'#D5E6F4',mode:'dark'})
     assert.deepEqual(readCalendarAppearance(),{baseColor:'#d5e6f4',mode:'dark'})
   }finally{if(old===undefined)delete globalThis.window;else globalThis.window=old}
+})
+
+test('desktop corner resize keeps fixed board and chosen corner; other rectangles pack without overlap',()=>{
+  const layout=normalizeHomeWidgetLayout(null)
+  const before=layoutResizableDesktopHomeWidgets(layout)
+  assert.deepEqual(before.weather,{column:1,row:1,columns:8,rows:12})
+  const after=resizeDesktopHomeWidget(before,layout.order,'weather',10,13)
+  assert.ok(after,'resize should make room')
+  assert.deepEqual(after.weather,{column:1,row:1,columns:10,rows:13})
+  assert.notDeepEqual(after.today,before.today)
+  const cells=new Set()
+  for(const rect of Object.values(after)){
+    assert.ok(rect.column+rect.columns-1<=DESKTOP_HOME_UNITS&&rect.row+rect.rows-1<=DESKTOP_HOME_UNITS)
+    for(let x=rect.column;x<rect.column+rect.columns;x++)for(let y=rect.row;y<rect.row+rect.rows;y++){
+      assert.ok(!cells.has(x+':'+y),'no overlap');cells.add(x+':'+y)
+    }
+  }
+  const persisted=normalizeHomeWidgetLayout({...layout,desktopRects:after})
+  assert.deepEqual(layoutResizableDesktopHomeWidgets(persisted),after)
+  assert.deepEqual(persisted.widths,layout.widths)
+  assert.equal(resizeDesktopHomeWidget(before,layout.order,'weather',24,24),null,'cannot occlude all remaining widgets')
+  const smaller=resizeDesktopHomeWidget(after,layout.order,'weather',7,8)
+  assert.ok(smaller);assert.deepEqual(smaller.weather,{column:1,row:1,columns:7,rows:8})
+})
+test('desktop custom rectangles validate and leave hidden cards out of the board',()=>{
+  const layout=normalizeHomeWidgetLayout({desktopRects:{weather:{column:1,row:1,columns:10,rows:9},notes:{column:-1,row:1,columns:9,rows:8}},hidden:['lists']})
+  assert.equal(layout.desktopRects.notes,undefined)
+  const before=layoutResizableDesktopHomeWidgets(layout)
+  assert.equal(before.lists,undefined)
+  assert.equal(before.weather.columns,10)
+  const reordered=layoutResizableDesktopHomeWidgets({...layout,order:[...layout.order].reverse(),desktopRects:before},true)
+  assert.equal(Object.keys(reordered).length,5)
+  assert.match(app,/className="home-widget-corner-resize"/)
+  assert.match(app,/setPointerCapture\(event.pointerId\)/)
+})
+test('selected base color tints widget surfaces and their deeper borders',()=>{
+  for(const mode of ['light','dark']){
+    const sage=calendarAppearancePalette({baseColor:'#d7e5d4',mode}),blue=calendarAppearancePalette({baseColor:'#d5e6f4',mode})
+    assert.notEqual(sage.widget,blue.widget)
+    assert.notEqual(sage.widgetBorder,blue.widgetBorder)
+    assert.notEqual(sage.widget,sage.widgetBorder)
+    assert.notEqual(sage.widget,sage.canvas)
+  }
 })
