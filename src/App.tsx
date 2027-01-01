@@ -1,5 +1,6 @@
 import FamilyChores from './FamilyChores'
 import PersonalAccountSignOut from './PersonalAccountSignOut'
+import HomePhotoCollage,{collageHouseholdKey} from './HomePhotoCollage'
 import { normalizePersonPhoto } from './normalizePersonPhoto'
 import { getHomeWeatherScene, type HomeWeatherPeriod } from './homeWeatherScene'
 import {
@@ -2042,9 +2043,17 @@ useEffect(() => {
   return () => { cancelled = true }
 }, [])
 
-  const [appearance,setAppearance]=useState<CalendarAppearance>(readCalendarAppearance)
+  const appearanceScope=personalAccount?.accountKey
+  const [appearanceState,setAppearanceState]=useState(()=>({scope:appearanceScope,value:readCalendarAppearance(appearanceScope,!accountOnlySettings)}))
+  const appearance=appearanceState.scope===appearanceScope?appearanceState.value:readCalendarAppearance(appearanceScope,!accountOnlySettings)
+  function setAppearance(next:CalendarAppearance|((current:CalendarAppearance)=>CalendarAppearance)){
+    setAppearanceState({scope:appearanceScope,value:typeof next==='function'?next(appearance):next})
+  }
   const [appearanceOpen,setAppearanceOpen]=useState(false)
-  useLayoutEffect(()=>{applyCalendarAppearance(appearance);saveCalendarAppearance(appearance)},[appearance])
+  useLayoutEffect(()=>{
+    if(appearanceState.scope!==appearanceScope){setAppearanceState({scope:appearanceScope,value:readCalendarAppearance(appearanceScope,!accountOnlySettings)});return}
+    applyCalendarAppearance(appearanceState.value);saveCalendarAppearance(appearanceState.value,appearanceScope)
+  },[appearanceState,appearanceScope,accountOnlySettings])
   useEffect(()=>{if(!mobileSettingsOpen)setAppearanceOpen(false)},[mobileSettingsOpen])
   const [initialHomeLayout] = useState(readHomeWidgetLayout)
   const [homeWeatherSize, setHomeWeatherSize] =
@@ -2059,6 +2068,8 @@ useEffect(() => {
     useState<HomeWidgetSize>(initialHomeLayout.sizes.meals)
   const [homeListsSize, setHomeListsSize] =
     useState<HomeWidgetSize>(initialHomeLayout.sizes.lists)
+  const [homeWeekSize,setHomeWeekSize]=useState<HomeWidgetSize>(initialHomeLayout.sizes.week)
+  const [homePhotosSize,setHomePhotosSize]=useState<HomeWidgetSize>(initialHomeLayout.sizes.photos)
   const [homeWidgetOrder, setHomeWidgetOrder] =
     useState<HomeWidgetId[]>(initialHomeLayout.order)
   const [homeWidgetWidths, setHomeWidgetWidths] =
@@ -2078,9 +2089,14 @@ useEffect(() => {
     query.addEventListener('change',changed)
     return()=>query.removeEventListener('change',changed)
   },[])
-  const visibleHomeWidgets=homeWidgetOrder.filter(id=>!hiddenHomeWidgets.includes(id))
+  const unavailableHomeWidgets:HomeWidgetId[]=[]
+  if(!can('calendar.view'))unavailableHomeWidgets.push('week')
+  const collageScope=collageHouseholdKey(personalAccount?.accountKey)
+  if(!collageScope)unavailableHomeWidgets.push('photos')
+  const effectiveHidden=[...new Set([...hiddenHomeWidgets,...unavailableHomeWidgets])]
+  const visibleHomeWidgets=homeWidgetOrder.filter(id=>!effectiveHidden.includes(id))
   const homeLayout={order:homeWidgetOrder,sizes:initialHomeLayout.sizes,widths:homeWidgetWidths,
-    desktopSizes:desktopHomeSizes,desktopWidths:desktopHomeWidths,hidden:hiddenHomeWidgets,desktopRects:desktopHomeRects}
+    desktopSizes:desktopHomeSizes,desktopWidths:desktopHomeWidths,hidden:effectiveHidden,desktopRects:desktopHomeRects}
   const desktopHomePlacements=desktopResizePreview??layoutResizableDesktopHomeWidgets(homeLayout)
   function startDesktopResize(){resizeBaseRef.current=desktopHomePlacements;resizePreviewRef.current=null;setDesktopResizeActive(true)}
   function moveDesktopResize(id:HomeWidgetId,columns:number,rows:number){
@@ -2118,7 +2134,7 @@ useEffect(() => {
     const reset=normalizeHomeWidgetLayout(null)
     setHomeWidgetOrder(reset.order);setHiddenHomeWidgets(reset.hidden)
     if(desktopHome){setDesktopHomeSizes(reset.desktopSizes);setDesktopHomeWidths(reset.desktopWidths);setDesktopHomeRects({});setDesktopResizePreview(null)}
-    else {setHomeWeatherSize(reset.sizes.weather);setHomeTodaySize(reset.sizes.today);setHomeUpcomingSize(reset.sizes.upcoming);setHomeNotesSize(reset.sizes.notes);setHomeMealsSize(reset.sizes.meals);setHomeListsSize(reset.sizes.lists);setHomeWidgetWidths(reset.widths)}
+    else {setHomeWeatherSize(reset.sizes.weather);setHomeTodaySize(reset.sizes.today);setHomeUpcomingSize(reset.sizes.upcoming);setHomeNotesSize(reset.sizes.notes);setHomeMealsSize(reset.sizes.meals);setHomeListsSize(reset.sizes.lists);setHomeWeekSize(reset.sizes.week);setHomePhotosSize(reset.sizes.photos);setHomeWidgetWidths(reset.widths)}
   }
 
   useEffect(() => {
@@ -2131,6 +2147,7 @@ useEffect(() => {
         notes: homeNotesSize,
         meals: homeMealsSize,
         lists: homeListsSize,
+        week:homeWeekSize,photos:homePhotosSize,
       },
       widths: homeWidgetWidths,
       desktopSizes:desktopHomeSizes,desktopWidths:desktopHomeWidths,hidden:hiddenHomeWidgets,desktopRects:desktopHomeRects,
@@ -2142,7 +2159,7 @@ useEffect(() => {
     homeUpcomingSize,
     homeNotesSize,
     homeMealsSize,
-    homeListsSize,
+    homeListsSize,homeWeekSize,homePhotosSize,
     homeWidgetWidths,desktopHomeSizes,desktopHomeWidths,hiddenHomeWidgets,desktopHomeRects,
   ])
 
@@ -14078,6 +14095,17 @@ const viewingEndDate =
     const homeTodayDateKey =
   getDateKeyFromDate(today)
 
+const homeWeekStart=new Date(today.getFullYear(),today.getMonth(),today.getDate(),12)
+homeWeekStart.setDate(homeWeekStart.getDate()-homeWeekStart.getDay())
+const homeWeekDays=Array.from({length:7},(_,index)=>{
+  const day=new Date(homeWeekStart);day.setDate(day.getDate()+index)
+  const dateKey=getDateKeyFromDate(day)
+  const occurrences=can('calendar.view')?events.flatMap(calendarEvent=>{
+    const occurrenceStartDate=getOccurrenceStartForDate(calendarEvent,dateKey)
+    return occurrenceStartDate===null?[]:[{calendarEvent,occurrenceStartDate}]
+  }).sort((a,b)=>(a.calendarEvent.time??'00:00').localeCompare(b.calendarEvent.time??'00:00')):[]
+  return {day,dateKey,occurrences}
+})
 const homeTodayEvents = events
   .flatMap((calendarEvent) => {
     const occurrenceStartDate =
@@ -14347,6 +14375,26 @@ const personEditor = (
 
 const homeListPreview =
   lists.slice(0, 4)
+const appearanceControls=(
+      <section className="calendar-appearance-settings">
+        <button type="button" className="mobile-settings-option" aria-expanded={appearanceOpen} onClick={()=>setAppearanceOpen(open=>!open)}>Appearance <span aria-hidden="true">›</span></button>
+        {appearanceOpen&&<div className="calendar-appearance-controls">
+          <p>Choose a base color and display mode for your account on this device.</p>
+          <div className="calendar-appearance-modes" aria-label="Display mode">
+            {(['light','dark'] as const).map(mode=><button key={mode} type="button" aria-pressed={appearance.mode===mode}
+              onClick={()=>setAppearance(current=>({...current,mode}))}>{mode==='light'?'Light':'Dark'}</button>)}
+          </div>
+          <label>Base color <input type="color" aria-label="Base color" value={appearance.baseColor}
+            onChange={event=>setAppearance(current=>({...current,baseColor:event.target.value}))}/></label>
+          <div className="calendar-appearance-swatches" aria-label="Base color presets">
+            {[['Warm cream','#efe7da'],['Sage','#d7e5d4'],['Sky blue','#d5e6f4'],['Rose','#f2dce3'],['Soft slate','#e1e5ed']].map(([name,color])=><button key={color} type="button" aria-label={name} title={name}
+              aria-pressed={appearance.baseColor===color} style={{backgroundColor:color}}
+              onClick={()=>setAppearance(current=>({...current,baseColor:color}))}/>)}
+          </div>
+          <button type="button" className="mobile-settings-option" onClick={()=>setAppearance({...DEFAULT_CALENDAR_APPEARANCE})}>Reset appearance</button>
+        </div>}
+      </section>
+  )
 const directChoreAdd = page === 'chores' && canManageChores
 const hasContextualDesktopAdd =
   (page === 'calendar' && calendarView === 'month' && can('events.create')) ||
@@ -15483,7 +15531,7 @@ return (
             <span className="quick-add-option-icon" aria-hidden="true">⚙</span>
             <span className="quick-add-option-text">
               <strong>Settings</strong>
-              <small>{accountOnlySettings ? 'Account and sign out' : 'Calendar and family preferences'}</small>
+              <small>{accountOnlySettings ? 'Appearance, account and sign out' : 'Calendar and family preferences'}</small>
             </span>
           </button>}
           {personalMember?.memberType !== 'child' && <button
@@ -15965,8 +16013,8 @@ createPortal(
   <div className="home-customization-bar">
     <div className="home-widget-visibility" aria-label="Choose Home widgets">
       <strong>Widgets</strong>
-      {HOME_WIDGET_IDS.map(id=><button type="button" key={id} aria-pressed={!hiddenHomeWidgets.includes(id)}
-        onClick={()=>toggleHomeWidget(id)}>{id==='today'?'Today':id==='meals'?'Meals':id.charAt(0).toUpperCase()+id.slice(1)}</button>)}
+      {HOME_WIDGET_IDS.filter(id=>!unavailableHomeWidgets.includes(id)).map(id=><button type="button" key={id} aria-pressed={!hiddenHomeWidgets.includes(id)}
+        onClick={()=>toggleHomeWidget(id)}>{id==='week'?'Week View':id==='photos'?'Photo Collage':id.charAt(0).toUpperCase()+id.slice(1)}</button>)}
     </div>
     <div className="home-customization-actions">
       <button type="button" onClick={resetHomeLayout}>Reset layout</button>
@@ -16471,6 +16519,67 @@ createPortal(
           </div>
                 )}
       </SortableHomeWidget>
+
+  <SortableHomeWidget
+  id="week"
+  enabled={isEditingHome}
+  hiddenFromDashboard={effectiveHidden.includes('week')}
+  canCustomize={canManageRoutineSettings}
+  placement={desktopHome?desktopHomePlacements.week:undefined}
+  resizing={desktopResizeActive}
+  onResizeBegin={startDesktopResize}
+  onResizeMove={(columns,rows)=>moveDesktopResize('week',columns,rows)}
+  onResizeEnd={finishDesktopResize}
+  onResizeKey={(columns,rows)=>keyboardDesktopResize('week',columns,rows)}
+  onMovePreview={(column,row)=>previewDesktopMove('week',column,row)}
+  onMoveKey={(column,row)=>keyboardDesktopMove('week',column,row)}
+  onEnterEdit={() => setIsEditingHome(true)}
+  order={homeWidgetOrder.indexOf('week')}
+  height={shownHomeSize('week',homeWeekSize)}
+  width={shownHomeWidth('week')}
+  onCycleHeight={() => desktopHome?cycleDesktopHomeSize('week'):setHomeWeekSize(cycleHomeSize)}
+  onToggleWidth={() => toggleHomeWidth('week')}
+  className={`home-widget home-widget-week home-widget-size-${shownHomeSize('week',homeWeekSize)} home-widget-width-${shownHomeWidth('week')}`}
+  >
+      <div className="home-widget-heading"><span>Week View</span>
+        <button type="button" className="home-widget-link" onClick={()=>{setWeekDate(homeWeekStart);setCalendarView('week');setPage('calendar')}}>Open Week</button>
+      </div>
+      <div className="home-week-grid">
+        {homeWeekDays.map(({day,dateKey,occurrences})=><div key={dateKey} className={`home-week-day${dateKey===homeTodayDateKey?' home-week-today':''}`}>
+          <button type="button" className="home-week-date" onClick={()=>{setWeekDate(day);setCalendarView('week');setPage('calendar')}}>
+            <strong>{day.toLocaleDateString(undefined,{weekday:'short'})}</strong><span>{day.getMonth()+1}/{day.getDate()}</span>
+          </button>
+          {occurrences.length?occurrences.map(({calendarEvent,occurrenceStartDate})=><button type="button" className="home-week-event" key={`${calendarEvent.id}-${occurrenceStartDate}`}
+            style={{background:getEventBackground(calendarEvent.people)}} onClick={()=>{setWeekDate(day);setCalendarView('week');setPage('calendar');openEventDetails(calendarEvent,occurrenceStartDate)}}>
+            <small>{calendarEvent.time?formatTime(calendarEvent.time):'All day'}</small><span>{calendarEvent.title}</span>
+          </button>):<span className="home-week-no-events">No events</span>}
+        </div>)}
+      </div>
+  </SortableHomeWidget>
+
+  <SortableHomeWidget
+  id="photos"
+  enabled={isEditingHome}
+  hiddenFromDashboard={effectiveHidden.includes('photos')}
+  canCustomize={canManageRoutineSettings}
+  placement={desktopHome?desktopHomePlacements.photos:undefined}
+  resizing={desktopResizeActive}
+  onResizeBegin={startDesktopResize}
+  onResizeMove={(columns,rows)=>moveDesktopResize('photos',columns,rows)}
+  onResizeEnd={finishDesktopResize}
+  onResizeKey={(columns,rows)=>keyboardDesktopResize('photos',columns,rows)}
+  onMovePreview={(column,row)=>previewDesktopMove('photos',column,row)}
+  onMoveKey={(column,row)=>keyboardDesktopMove('photos',column,row)}
+  onEnterEdit={() => setIsEditingHome(true)}
+  order={homeWidgetOrder.indexOf('photos')}
+  height={shownHomeSize('photos',homePhotosSize)}
+  width={shownHomeWidth('photos')}
+  onCycleHeight={() => desktopHome?cycleDesktopHomeSize('photos'):setHomePhotosSize(cycleHomeSize)}
+  onToggleWidth={() => toggleHomeWidth('photos')}
+  className={`home-widget home-widget-photos home-widget-size-${shownHomeSize('photos',homePhotosSize)} home-widget-width-${shownHomeWidth('photos')}`}
+  >
+      {!effectiveHidden.includes('photos')&&<HomePhotoCollage key={collageScope??'unavailable'} scope={collageScope} canManage={canManageRoutineSettings}/>} 
+  </SortableHomeWidget>
     </div>
   </SortableContext>
 </DndContext>
@@ -16504,7 +16613,7 @@ createPortal(
           ×
         </button>
       </div>
-      {accountOnlySettings && personalAccount ? <PersonalAccountSignOut username={personalAccount.username} /> : <>
+      {accountOnlySettings && personalAccount ? <>{appearanceControls}<PersonalAccountSignOut username={personalAccount.username} /></> : <>
       {personalAccount && <button className="mobile-settings-option" type="button" onClick={() => window.location.assign('/account')}>
         Switch account · @{personalAccount.username}
         <span aria-hidden="true">›</span>
@@ -16519,24 +16628,7 @@ createPortal(
         {settingsError&&<p role="alert">{settingsError}</p>}
       </form> : <>
       <p>Manage your family calendar preferences.</p>
-      {canManageRoutineSettings&&<section className="calendar-appearance-settings">
-        <button type="button" className="mobile-settings-option" aria-expanded={appearanceOpen} onClick={()=>setAppearanceOpen(open=>!open)}>Appearance <span aria-hidden="true">›</span></button>
-        {appearanceOpen&&<div className="calendar-appearance-controls">
-          <p>Choose a base color and display mode for this device.</p>
-          <div className="calendar-appearance-modes" aria-label="Display mode">
-            {(['light','dark'] as const).map(mode=><button key={mode} type="button" aria-pressed={appearance.mode===mode}
-              onClick={()=>setAppearance(current=>({...current,mode}))}>{mode==='light'?'Light':'Dark'}</button>)}
-          </div>
-          <label>Base color <input type="color" aria-label="Base color" value={appearance.baseColor}
-            onChange={event=>setAppearance(current=>({...current,baseColor:event.target.value}))}/></label>
-          <div className="calendar-appearance-swatches" aria-label="Base color presets">
-            {[['Warm cream','#efe7da'],['Sage','#d7e5d4'],['Sky blue','#d5e6f4'],['Rose','#f2dce3'],['Soft slate','#e1e5ed']].map(([name,color])=><button key={color} type="button" aria-label={name} title={name}
-              aria-pressed={appearance.baseColor===color} style={{backgroundColor:color}}
-              onClick={()=>setAppearance(current=>({...current,baseColor:color}))}/>)}
-          </div>
-          <button type="button" className="mobile-settings-option" onClick={()=>setAppearance({...DEFAULT_CALENDAR_APPEARANCE})}>Reset appearance</button>
-        </div>}
-      </section>}
+      {appearanceControls}
       {protectOwnerSettings&&<section className="family-member-access-member">
         <button type="button" className="mobile-settings-option" onClick={()=>{setSettingsPinEdit(!settingsPinEdit);setNewSettingsPin('');setConfirmSettingsPin('');setSettingsError('')}}>Settings PIN · {settingsPinEnabled?'On':'Off'} <span aria-hidden="true">›</span></button>
         {settingsPinEdit&&<div className="family-member-access-password">
