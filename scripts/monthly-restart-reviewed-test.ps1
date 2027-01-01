@@ -1,10 +1,11 @@
 # Owner-reviewed host operations script: install only into the existing protected monthly-restart.ps1.
 # Uses existing reviewed TEST backup/stop and resume primitives. Never clears crash locks.
 [CmdletBinding()]
-param([switch]$Preview,[switch]$TestCycle)
+param([switch]$Preview,[switch]$TestCycle,[switch]$SetTestBootDelay)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($Preview -and $TestCycle){throw 'Choose Preview or TestCycle.'}
+if($SetTestBootDelay -and !$TestCycle){throw 'TEST boot delay change requires the explicitly requested non-reboot test cycle.'}
 $base='C:\ProgramData\FamilyCalendar'
 $log=Join-Path $base 'monthly-restart.log'
 $code='C:\Users\bobby\Projects\family-calendar-phase1-test-code'
@@ -154,6 +155,21 @@ try{
  $check=Get-Content -LiteralPath $receipt -Raw|ConvertFrom-Json
  Need ($check.result -ceq 'PASS' -and $check.requestId -ceq $req.requestId -and (Get-ScheduledTask -TaskName $test).State -ceq 'Ready') 'TEST receipt or task mismatch.'
  Disable-ScheduledTask -TaskName $test|Out-Null
+ if($SetTestBootDelay){
+  # Change ONLY the existing TEST boot trigger, while it is cleanly stopped and fenced.
+  # The installer must preserve the original task XML before invoking this option.
+  $tt=Get-ScheduledTask -TaskName $test
+  $triggers=@($tt.Triggers)
+  Need ($tt.State -ceq 'Disabled' -and $triggers.Count -eq 1 -and $triggers[0].CimClass.CimClassName -ceq 'MSFT_TaskBootTrigger' -and $triggers[0].Enabled -eq $true) 'Unexpected TEST boot trigger.'
+  $actionBefore=($tt.Actions|Select-Object Execute,Arguments,WorkingDirectory|ConvertTo-Json -Compress)
+  $principalBefore=($tt.Principal|Select-Object UserId,LogonType,RunLevel|ConvertTo-Json -Compress)
+  $trigger=New-ScheduledTaskTrigger -AtStartup
+  $trigger.Delay='PT2M'
+  Set-ScheduledTask -TaskName $test -Trigger $trigger|Out-Null
+  $tt=Get-ScheduledTask -TaskName $test
+  Need ($tt.State -ceq 'Disabled' -and @($tt.Triggers).Count -eq 1 -and $tt.Triggers[0].CimClass.CimClassName -ceq 'MSFT_TaskBootTrigger' -and $tt.Triggers[0].Delay -ceq 'PT2M' -and $tt.Triggers[0].Enabled -eq $true -and ($tt.Actions|Select-Object Execute,Arguments,WorkingDirectory|ConvertTo-Json -Compress) -ceq $actionBefore -and ($tt.Principal|Select-Object UserId,LogonType,RunLevel|ConvertTo-Json -Compress) -ceq $principalBefore -and $tt.Settings.RestartCount -eq 0 -and $tt.Settings.MultipleInstances -ceq 'IgnoreNew') 'TEST boot trigger verification refused.'
+  Log 'TEST_BOOT_DELAY=PT2M | LIVE_UNCHANGED=YES'
+ }
  $archive=Control 'archive' $req.requestId
  Need ($archive.holdReleased -eq $true -and $archive.archivePreserved -eq $true -and $archive.requestId -ceq $req.requestId -and !(Test-Path -LiteralPath $hold)) 'TEST archive refused.'
  Log ('TEST_CLEAN_STOP=PASS | BACKUP='+$archive.backupName)
