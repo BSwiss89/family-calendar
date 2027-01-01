@@ -23827,6 +23827,7 @@ onDrop={(event) => {
 {page === 'chores' && canViewChores && personalAccount && (
   <FamilyChores
     permissionKey={personalAccount.accountKey+':'+personalAccount.memberType+':'+personalAccount.linkedPersonId+':'+personalAccount.allowedActions.join(',')}
+    linkedPersonId={personalAccount.linkedPersonId??null}
     canManage={canManageChores}
     canComplete={can('tasks.completeAssigned')}
     createRequested={choreCreateRequested}
