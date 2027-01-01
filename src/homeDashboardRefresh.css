@@ -105,3 +105,8 @@
 
 .home-widget-grid.home-widget-grid-resizing > .home-widget {transform:none!important;transition:none!important;}
 @media(min-width:761px){.home-widget-grid.home-widget-grid-desktop.home-widget-grid-editing > .home-widget-weather > .home-weather {padding-top:38px;}}
+
+/* Editing uses an exact board anchor; do not lift a card by two pixels on hover. */
+.home-widget-grid.home-widget-grid-desktop.home-widget-grid-editing > .home-widget:hover {transform:none;}
+.home-widget-grid.home-widget-grid-desktop.home-widget-grid-editing > .home-widget > .home-widget-grip {cursor:grab;touch-action:none;}
+.home-widget-grid.home-widget-grid-desktop.home-widget-grid-editing > .home-widget > .home-widget-grip:active {cursor:grabbing;}
