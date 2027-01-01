@@ -17,8 +17,10 @@ html[data-calendar-appearance] .app-status-bar-strip {
 html[data-calendar-appearance] .calendar-app { color:var(--fc-ink); }
 html[data-calendar-appearance] .app-sidebar { background:var(--fc-canvas); border-color:var(--fc-border); }
 html[data-calendar-appearance] .home-widget:not(.home-widget-weather,.home-widget-notes) {
-  background:var(--fc-surface); border-color:var(--fc-border);
+  background:var(--fc-widget); border-color:var(--fc-widget-border);
+  box-shadow:0 2px 2px #00000012,0 6px 13px #00000022,inset 0 1px 0 #ffffff70;
 }
+html[data-calendar-appearance] .home-widget-weather {box-shadow:0 3px 5px #0002,0 7px 13px #0003;}
 .calendar-appearance-controls { padding:10px 4px 13px; display:grid; gap:10px; }
 .calendar-appearance-controls p { margin:0; color:var(--fc-muted); font-size:13px; }
 .calendar-appearance-modes,.calendar-appearance-swatches { display:flex; gap:8px; flex-wrap:wrap; }
@@ -124,11 +126,15 @@ html[data-calendar-appearance=dark] .family-chores-page button:not(.family-chore
 html[data-calendar-appearance=dark] .family-chore-row.is-complete .family-chore-description strong,
 html[data-calendar-appearance=dark] .family-chore-meta .family-chore-completed-label { color:#a9d5b7; }
 html[data-calendar-appearance=dark] .home-widget-grid > .home-widget-notes {
-  background:linear-gradient(145deg,#66511f,#4e3e1b); border-color:#947b36; box-shadow:0 8px 18px #0006;
+  background:linear-gradient(180deg,#c8a043,#dfba5a 12%,#f1d17b 28%,#edc969 100%); border:0; box-shadow:2px 4px 5px #0006,4px 9px 14px #0007;
 }
 html[data-calendar-appearance=dark] .home-widget-notes .home-widget-heading span,
 html[data-calendar-appearance=dark] .home-widget-notes .family-daily-notes textarea {
-  color:#fff2c8; background:transparent;
+  color:#4b3618; background:transparent;
 }
-html[data-calendar-appearance=dark] .home-widget-notes .family-daily-notes textarea::placeholder { color:#d6c397; }
-html[data-calendar-appearance=dark] .home-widget-notes .family-daily-notes-message { background:#725b28; color:#fff2c8; }
+html[data-calendar-appearance=dark] .home-widget-notes .family-daily-notes textarea::placeholder { color:#6f572b; }
+html[data-calendar-appearance=dark] .home-widget-notes .family-daily-notes-message { background:#efd184; color:#503c18; }
+
+/* Ordinary Home cards follow the selected color in both modes; weather and paper retain distinct artwork. */
+html[data-calendar-appearance=dark] .calendar-app .home-widget:not(.home-widget-weather,.home-widget-notes) {background:var(--fc-widget);border-color:var(--fc-widget-border);box-shadow:0 3px 5px #0005,0 8px 14px #0006,inset 0 1px 0 #ffffff15;}
+html[data-calendar-appearance] .home-widget:not(.home-widget-weather,.home-widget-notes) :is(.home-widget-empty,.home-widget-placeholder) {background:color-mix(in srgb,var(--fc-widget) 84%,var(--fc-canvas));border-color:var(--fc-widget-border);}
