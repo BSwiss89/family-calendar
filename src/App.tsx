@@ -2054,8 +2054,7 @@ useEffect(() => {
   const noteColor=noteColorState.scope===appearanceScope?noteColorState.value:readHomeNoteColor(appearanceScope)
   const notePalette=homeNotePalette(noteColor)
   const [noteColorOpen,setNoteColorOpen]=useState(false)
-  const [noteColorDraft,setNoteColorDraft]=useState(noteColor)
-  function chooseNoteColor(value:string){if(/^#[0-9a-f]{6}$/i.test(value)){setNoteColorState({scope:appearanceScope,value:value.toLowerCase()});setNoteColorDraft(value.toLowerCase())}}
+  function chooseNoteColor(value:string){if(/^#[0-9a-f]{6}$/i.test(value)){setNoteColorState({scope:appearanceScope,value:value.toLowerCase()})}}
   useEffect(()=>{
     if(noteColorState.scope!==appearanceScope){setNoteColorState({scope:appearanceScope,value:readHomeNoteColor(appearanceScope)});setNoteColorOpen(false);return}
     saveHomeNoteColor(noteColorState.value,appearanceScope)
@@ -16328,7 +16327,7 @@ createPortal(
           <div className="home-widget-heading home-note-heading">
             <span>Notes</span>
             {!isEditingHome&&<button type="button" className="home-note-settings-button" aria-label="Notes settings" aria-expanded={noteColorOpen}
-              onClick={()=>{setNoteColorDraft(noteColor);setNoteColorOpen(true)}}>⚙</button>}
+              onClick={()=>setNoteColorOpen(true)}>⚙</button>}
           </div>
           <FamilyDailyNotes disabled={isEditingHome} />
         </div>
@@ -16338,7 +16337,6 @@ createPortal(
             <div className="notes-color-heading"><strong>Notes color</strong><button type="button" aria-label="Close Notes settings" onClick={()=>setNoteColorOpen(false)}>×</button></div>
             <p>Choose any color for your Notes widget on this device.</p>
             <label>Color <input type="color" aria-label="Notes color" value={noteColor} onChange={event=>chooseNoteColor(event.target.value)} /></label>
-            <label>Hex color <input type="text" aria-label="Notes hex color" value={noteColorDraft} maxLength={7} onChange={event=>{const value=event.target.value;setNoteColorDraft(value);if(/^#[0-9a-f]{6}$/i.test(value))chooseNoteColor(value)}} onBlur={()=>setNoteColorDraft(noteColor)} /></label>
             <div className="notes-color-preview" style={{background:notePalette.background,color:notePalette.ink,borderColor:notePalette.border}}>Preview</div>
             <div className="notes-color-actions"><button type="button" onClick={()=>chooseNoteColor(DEFAULT_HOME_NOTE_COLOR)}>Reset color</button><button type="button" onClick={()=>setNoteColorOpen(false)}>Done</button></div>
           </section>
