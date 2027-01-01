@@ -7,12 +7,14 @@ export function normalizeCalendarAppearance(value:unknown):CalendarAppearance{
   return {baseColor:typeof v.baseColor==='string'&&/^#[0-9a-f]{6}$/i.test(v.baseColor)?v.baseColor.toLowerCase():DEFAULT_CALENDAR_APPEARANCE.baseColor,
     mode:v.mode==='dark'?'dark':'light'}
 }
-export function readCalendarAppearance():CalendarAppearance{
-  try{return normalizeCalendarAppearance(JSON.parse(window.localStorage.getItem(STORAGE_KEY)??'null'))}
+function appearanceStorageKey(accountKey?:string){return accountKey?STORAGE_KEY+'.'+accountKey:STORAGE_KEY}
+export function readCalendarAppearance(accountKey?:string,inheritDeviceDefault=true):CalendarAppearance{
+  try{const value=window.localStorage.getItem(appearanceStorageKey(accountKey))??(inheritDeviceDefault?window.localStorage.getItem(STORAGE_KEY):null)
+    return normalizeCalendarAppearance(JSON.parse(value??'null'))}
   catch{return {...DEFAULT_CALENDAR_APPEARANCE}}
 }
-export function saveCalendarAppearance(value:CalendarAppearance):void{
-  try{window.localStorage.setItem(STORAGE_KEY,JSON.stringify(normalizeCalendarAppearance(value)))}catch{}
+export function saveCalendarAppearance(value:CalendarAppearance,accountKey?:string):void{
+  try{window.localStorage.setItem(appearanceStorageKey(accountKey),JSON.stringify(normalizeCalendarAppearance(value)))}catch{}
 }
 function blend(a:string,b:string,amount:number){
   return '#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-amount)+parseInt(b.slice(i,i+2),16)*amount).toString(16).padStart(2,'0')).join('')

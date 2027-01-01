@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   HOME_WIDGET_IDS,
+  CORE_HOME_WIDGET_IDS,
+  OPTIONAL_HOME_WIDGET_IDS,
   normalizeHomeWidgetLayout,
   readHomeWidgetLayout,
   saveHomeWidgetLayout,
@@ -70,9 +72,9 @@ test('press and hold any noninteractive card area to edit; grips mount only in e
 })
 
 test('all six cards independently choose height and width during editing', () => {
-  assert.equal((app.match(/onEnterEdit=\{\(\) => setIsEditingHome\(true\)\}/g) ?? []).length, 6)
-  assert.equal((app.match(/onCycleHeight=\{\(\) =>/g) ?? []).length, 6)
-  assert.equal((app.match(/onToggleWidth=\{\(\) =>/g) ?? []).length, 6)
+  assert.equal((app.match(/onEnterEdit=\{\(\) => setIsEditingHome\(true\)\}/g) ?? []).length, 8)
+  assert.equal((app.match(/onCycleHeight=\{\(\) =>/g) ?? []).length, 8)
+  assert.equal((app.match(/onToggleWidth=\{\(\) =>/g) ?? []).length, 8)
   assert.match(app, /Height: \{height\}/)
   assert.match(app, /Width: \{width\}/)
   assert.match(app, /widths: homeWidgetWidths/)
@@ -189,7 +191,7 @@ test('desktop defaults fit all six widgets in two equally sized horizontal rows,
   const layout=normalizeHomeWidgetLayout(null)
   const desktop=layoutDesktopHomeWidgets(layout)
   assert.equal(desktop.rows,6)
-  assert.deepEqual(HOME_WIDGET_IDS.map(id=>desktop.placements[id]),[
+  assert.deepEqual(CORE_HOME_WIDGET_IDS.map(id=>desktop.placements[id]),[
     {column:1,row:1,columns:4,rows:3},{column:5,row:1,columns:4,rows:3},{column:9,row:1,columns:4,rows:3},
     {column:1,row:4,columns:4,rows:3},{column:5,row:4,columns:4,rows:3},{column:9,row:4,columns:4,rows:3},
   ])
@@ -199,8 +201,8 @@ test('desktop defaults fit all six widgets in two equally sized horizontal rows,
 test('desktop packing respects widths, heights, order and hidden cards without overlap',()=>{
   for(const size of ['small','medium','large'])for(const width of ['third','half','full']){
     const layout=normalizeHomeWidgetLayout({order:[...HOME_WIDGET_IDS].reverse(),desktopSizes:{notes:size,weather:'large'},
-      desktopWidths:{weather:width,notes:'half',today:'full'},hidden:['lists','unknown','lists']})
-    assert.deepEqual(layout.hidden,['lists'])
+      desktopWidths:{weather:width,notes:'half',today:'full'},hidden:['lists','unknown','lists',...OPTIONAL_HOME_WIDGET_IDS]})
+    assert.deepEqual(layout.hidden,['lists',...OPTIONAL_HOME_WIDGET_IDS])
     const desktop=layoutDesktopHomeWidgets(layout),cells=new Set()
     assert.equal(desktop.placements.lists,undefined)
     for(const rect of Object.values(desktop.placements)){
@@ -231,7 +233,7 @@ test('desktop corner resize keeps fixed board and chosen corner; other rectangle
   const layout=normalizeHomeWidgetLayout(null)
   const before=layoutResizableDesktopHomeWidgets(layout)
   assert.deepEqual(before.weather,{column:1,row:1,columns:8,rows:12})
-  const after=resizeDesktopHomeWidget(before,layout.order,'weather',10,13)
+  const after=resizeDesktopHomeWidget(before,layout.order.filter(id=>!layout.hidden.includes(id)),'weather',10,13)
   assert.ok(after,'resize should make room')
   assert.deepEqual(after.weather,{column:1,row:1,columns:10,rows:13})
   assert.notDeepEqual(after.today,before.today)
@@ -246,7 +248,7 @@ test('desktop corner resize keeps fixed board and chosen corner; other rectangle
   assert.deepEqual(layoutResizableDesktopHomeWidgets(persisted),after)
   assert.deepEqual(persisted.widths,layout.widths)
   assert.equal(resizeDesktopHomeWidget(before,layout.order,'weather',24,24),null,'cannot occlude all remaining widgets')
-  const smaller=resizeDesktopHomeWidget(after,layout.order,'weather',7,8)
+  const smaller=resizeDesktopHomeWidget(after,layout.order.filter(id=>!layout.hidden.includes(id)),'weather',7,8)
   assert.ok(smaller);assert.deepEqual(smaller.weather,{column:1,row:1,columns:7,rows:8})
 })
 test('desktop custom rectangles validate and leave hidden cards out of the board',()=>{
@@ -275,7 +277,7 @@ test('top grip moves custom rectangle into arbitrary valid board position and pr
   const before=layoutResizableDesktopHomeWidgets(layout)
   const resized=resizeDesktopHomeWidget(before,layout.order,'weather',10,13)
   assert.ok(resized)
-  const moved=moveDesktopHomeWidget(resized,layout.order,'weather',8,4)
+  const moved=moveDesktopHomeWidget(resized,layout.order.filter(id=>!layout.hidden.includes(id)),'weather',8,4)
   assert.ok(moved,'free placement reflows neighbors')
   assert.deepEqual(moved.weather,{column:8,row:4,columns:10,rows:13})
   assert.notDeepEqual(moved.today,resized.today)
@@ -289,12 +291,39 @@ test('top grip moves custom rectangle into arbitrary valid board position and pr
 
 test('default desktop widgets can move to every in-bounds grid position',()=>{
   const layout=normalizeHomeWidgetLayout(null),rects=layoutResizableDesktopHomeWidgets(layout)
-  for(const id of HOME_WIDGET_IDS){
+  for(const id of CORE_HOME_WIDGET_IDS){
     const r=rects[id]
     for(let column=1;column+r.columns-1<=DESKTOP_HOME_UNITS;column++)for(let row=1;row+r.rows-1<=DESKTOP_HOME_UNITS;row++){
-      const next=moveDesktopHomeWidget(rects,layout.order,id,column,row)
+      const next=moveDesktopHomeWidget(rects,layout.order.filter(id=>!layout.hidden.includes(id)),id,column,row)
       assert.ok(next,`valid drop ${id} at ${column},${row}`)
       assert.deepEqual(next[id],{...r,column,row})
     }
   }
+})
+
+test('optional widgets are hidden by default and legacy six-card order migrates without losing position',()=>{
+  const l=normalizeHomeWidgetLayout({order:[...CORE_HOME_WIDGET_IDS].reverse(),hidden:['notes'],desktopRects:{weather:{column:1,row:1,columns:8,rows:12}}})
+  assert.deepEqual(l.order,[...CORE_HOME_WIDGET_IDS].reverse().concat(OPTIONAL_HOME_WIDGET_IDS))
+  assert.deepEqual(l.hidden,['notes','week','photos'])
+  assert.equal(l.desktopRects.weather.columns,8)
+  const enabled=normalizeHomeWidgetLayout({...l,hidden:['notes']})
+  const rectangles=layoutResizableDesktopHomeWidgets(enabled)
+  assert.equal(Object.keys(rectangles).length,7)
+  assert.ok(rectangles.week&&rectangles.photos)
+  const cells=new Set()
+  for(const r of Object.values(rectangles))for(let x=r.column;x<r.column+r.columns;x++)for(let y=r.row;y<r.row+r.rows;y++){
+    assert.ok(x<=DESKTOP_HOME_UNITS&&y<=DESKTOP_HOME_UNITS&&!cells.has(x+':'+y));cells.add(x+':'+y)
+  }
+})
+test('account appearance changes stay separate from other accounts and old device settings',()=>{
+  const old=globalThis.window,values=new Map()
+  try{
+    globalThis.window={localStorage:{getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)}}
+    saveCalendarAppearance({baseColor:'#123456',mode:'dark'})
+    assert.equal(readCalendarAppearance('owner',true).baseColor,'#123456')
+    assert.equal(readCalendarAppearance('child',false).mode,'light')
+    saveCalendarAppearance({baseColor:'#fedcba',mode:'light'},'child')
+    assert.equal(readCalendarAppearance('child',false).baseColor,'#fedcba')
+    assert.equal(readCalendarAppearance('owner',true).baseColor,'#123456')
+  }finally{if(old===undefined)delete globalThis.window;else globalThis.window=old}
 })

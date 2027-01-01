@@ -138,3 +138,12 @@ html[data-calendar-appearance=dark] .home-widget-notes .family-daily-notes-messa
 /* Ordinary Home cards follow the selected color in both modes; weather and paper retain distinct artwork. */
 html[data-calendar-appearance=dark] .calendar-app .home-widget:not(.home-widget-weather,.home-widget-notes) {background:var(--fc-widget);border-color:var(--fc-widget-border);box-shadow:0 3px 5px #0005,0 8px 14px #0006,inset 0 1px 0 #ffffff15;}
 html[data-calendar-appearance] .home-widget:not(.home-widget-weather,.home-widget-notes) :is(.home-widget-empty,.home-widget-placeholder) {background:color-mix(in srgb,var(--fc-widget) 84%,var(--fc-canvas));border-color:var(--fc-widget-border);}
+
+/* Note paper stays paper, even under the global dark input palette and
+   while the layout editor disables typing. */
+html[data-calendar-appearance] .calendar-app .home-widget-grid .home-widget-notes .family-daily-notes textarea {
+  background:transparent!important;color:#493817!important;border:0;box-shadow:none;opacity:1;
+}
+html[data-calendar-appearance] .calendar-app .home-widget-grid .home-widget-notes .family-daily-notes textarea::placeholder {
+  color:#6f572b!important;opacity:1;
+}

@@ -59,8 +59,9 @@ const choresEnabled=params.get('chores')==='1';
 if(choresEnabled)allowedActions.push('tasks.view','tasks.completeAssigned');
 if (params.get('add') === '1') allowedActions.push('lists.addItems');
 if (params.get('manage') === '1') allowedActions.push('settings.manage');
+const fixtureHousehold=params.get('household')==='other'?'other-fixture':'fixture';
 const account = {memberType:role, choresEnabled, allowedActions, username:'fixturemember', displayName:'Fixture Member',
-  linkedPersonName:'Fixture Member', linkedPersonId:1, accountKey:'family-calendar.profile.v1.fixture.member'};
+  linkedPersonName:'Fixture Member', linkedPersonId:1, accountKey:'family-calendar.profile.v1.'+fixtureHousehold+'.member'};
 // The unrelated What's New notice is already acknowledged on this fixture device.
 acknowledgeRelease(localStorage, releaseAcknowledgementKey(account.accountKey, account.linkedPersonId));
 const root=createRoot(document.getElementById('root'));
@@ -343,7 +344,14 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
             const settings = page.getByRole('dialog',{name:'Settings',exact:true})
             if (scenario.role === 'child') {
               await settings.getByText('Signed in as @fixturemember',{exact:true}).waitFor()
-              assert.equal(await settings.getByRole('button').count(),2,scenario.label + ': only Close and Sign out')
+              assert.equal(await settings.getByRole('button').count(),3,scenario.label + ': only Close, Appearance and Sign out')
+              await settings.getByRole('button',{name:'Appearance',exact:true}).click()
+              await settings.getByRole('button',{name:'Rose',exact:true}).click()
+              await settings.getByRole('button',{name:'Dark',exact:true}).click()
+              assert.equal(await page.evaluate(()=>document.documentElement.style.getPropertyValue('--fc-base-color')),'#f2dce3')
+              assert.equal(await page.evaluate(()=>document.documentElement.dataset.calendarAppearance),'dark')
+              assert.equal(await settings.getByRole('button',{name:/Household|Settings PIN|Manage People|Customize Home/i}).count(),0)
+              await settings.getByRole('button',{name:'Appearance',exact:true}).click()
               assert.equal(await settings.getByRole('button',{name:/Switch|Manage People|Customize|Household|Invitations|Arney|Shopping Stores|PIN/i}).count(),0,scenario.label)
               assert.deepEqual(ownerRequests,[])
               await settings.getByRole('button',{name:'Sign out',exact:true}).click()
@@ -408,6 +416,8 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
           if(url.pathname==='/api/households/settings-lock')return send({ok:true})
           if(url.pathname==='/api/people')return send([{id:1,name:'Fixture Member',color:'#123456',image:null}])
           if(url.pathname==='/api/family-daily-note')return send({day:'2027-01-01',text:'Remember the milk',revision:1})
+          if(url.pathname==='/api/lists')return send([{id:1,name:'Groceries',items:[{id:1,list_id:1,text:'Milk',completed:false}]},{id:2,name:'Hardware',items:[]}])
+          if(url.pathname==='/api/events')return send([{id:77,date:new Date().toISOString().slice(0,10),endDate:null,title:'Family dinner',time:'18:00',endTime:'19:00',person:null,notes:null,location:null,batchId:null,people:[],repeatUnit:null,repeatInterval:null,repeatEndType:null,repeatEndDate:null,repeatCount:null,exceptions:[]}])
           if(['/api/events','/api/lists','/api/shopping-stores','/api/recipes','/api/meal-plans','/api/meal-plan-items'].includes(url.pathname))return send([])
           return send({error:'Not available'},404)
         })
@@ -426,6 +436,15 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
           return layout
         }
         const normal=await verifyFit(6)
+        assert.equal(await grid.locator('.home-widget-week').isVisible(),false)
+        assert.equal(await grid.locator('.home-widget-photos').isVisible(),false)
+        const listRow=grid.locator('.home-list-preview-item').first()
+        await listRow.waitFor()
+        const row=await listRow.boundingBox(),listArea=await grid.locator('.home-list-preview').boundingBox()
+        assert.ok(row.width>=listArea.width-2,'List previews fill the whole widget width')
+        const weatherNoScroll=await grid.locator('.home-widget-weather > .home-weather').evaluate(el=>{const rect=el.getBoundingClientRect();return {overflow:getComputedStyle(el).overflowY,bounds:[...el.querySelectorAll('.home-weather-temperature,.home-weather-condition-label,.home-weather-detail-pill,.home-weather-source')].map(node=>node.getBoundingClientRect().bottom),bottom:rect.bottom}})
+        assert.equal(weatherNoScroll.overflow,'hidden')
+        assert.ok(weatherNoScroll.bounds.every(bottom=>bottom<=weatherNoScroll.bottom+1),'Weather details fit, not just clipped')
         assert.equal(new Set(normal.tiles.map(rect=>Math.round(rect.top))).size,2,'Default desktop dashboard is two rows')
         await page.setViewportSize({width:1920,height:1080})
         await verifyFit(6)
@@ -448,6 +467,7 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
         assert.equal(await page.evaluate(()=>document.documentElement.style.getPropertyValue('--fc-base-color')),'#d7e5d4')
         await settings.getByRole('button',{name:'Dark',exact:true}).click()
         assert.equal(await page.evaluate(()=>document.documentElement.dataset.calendarAppearance),'dark')
+        assert.equal(await notes.locator('textarea').evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)','Sticky paper stays visible in dark mode')
         const darkCanvas=await page.locator('.calendar-app').evaluate(el=>getComputedStyle(el).backgroundColor)
         assert.ok(darkCanvas!=='rgb(239, 231, 218)')
         await settings.getByRole('button',{name:'Customize Home',exact:true}).click()
@@ -502,6 +522,29 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
         assert.equal(await page.evaluate(()=>document.documentElement.style.getPropertyValue('--fc-base-color')),'#d7e5d4')
         assert.deepEqual(await weatherTile.evaluate(el=>[el.style.gridColumn,el.style.gridRow]),savedSize,'Dragged size persists after reload')
         await verifyFit(6)
+        await nav.getByRole('button',{name:'Settings',exact:true}).click()
+        await page.getByRole('dialog',{name:'Settings'}).getByRole('button',{name:'Customize Home',exact:true}).click()
+        await widgets.getByRole('button',{name:'Week View',exact:true}).click()
+        await widgets.getByRole('button',{name:'Photo Collage',exact:true}).click()
+        await verifyFit(8)
+        assert.equal(await grid.locator('.home-week-day').count(),7)
+        assert.equal(await grid.locator('.home-widget-week').getByText('Family dinner',{exact:true}).count(),1)
+        await page.getByRole('button',{name:'Done Editing',exact:true}).click()
+        const collage=grid.locator('.home-widget-photos')
+        await collage.getByLabel('Choose collage photos').setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0HsAAAAASUVORK5CYII=','base64')})
+        await collage.locator('.home-photo-collage img').first().waitFor()
+        assert.equal(await collage.locator('.home-photo-collage img').count(),1)
+        await page.reload()
+        await page.getByRole('heading',{name:'Home',exact:true}).waitFor()
+        await collage.locator('.home-photo-collage img').first().waitFor()
+        await verifyFit(8)
+        await page.goto(origin+'/__personal_settings_fixture?role=owner&household=other')
+        await collage.getByText(/Choose up to six family photos/).waitFor()
+        assert.equal(await collage.locator('img').count(),0,'Another household cannot see the local collage')
+        await page.goto(origin+'/__personal_settings_fixture?role=owner')
+        await collage.locator('.home-photo-collage img').first().waitFor()
+        await collage.getByRole('button',{name:'Remove Photos',exact:true}).click()
+        await collage.getByText(/Choose up to six family photos/).waitFor()
         await nav.getByRole('button',{name:/Calendar$/}).click()
         await page.locator('.calendar-panel').first().waitFor()
         assert.equal(await page.locator('.calendar-app').evaluate(el=>getComputedStyle(el).backgroundColor),darkCanvas)
