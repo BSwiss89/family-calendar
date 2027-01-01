@@ -6,7 +6,9 @@ import {
   normalizeHomeWidgetLayout,
   readHomeWidgetLayout,
   saveHomeWidgetLayout,
+  layoutDesktopHomeWidgets,
 } from '../src/homeWidgetLayout.ts'
+import { normalizeCalendarAppearance, calendarAppearancePalette, readCalendarAppearance, saveCalendarAppearance } from '../src/calendarAppearance.ts'
 
 const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
 const css = readFileSync(new URL('../src/App.css', import.meta.url), 'utf8')
@@ -176,4 +178,47 @@ test('legacy storage is read only when v2 has not been saved', () => {
     if (originalWindow === undefined) delete globalThis.window
     else globalThis.window = originalWindow
   }
+})
+
+
+test('desktop defaults fit all six widgets in two equally sized horizontal rows, without changing mobile preferences',()=>{
+  const layout=normalizeHomeWidgetLayout(null)
+  const desktop=layoutDesktopHomeWidgets(layout)
+  assert.equal(desktop.rows,6)
+  assert.deepEqual(HOME_WIDGET_IDS.map(id=>desktop.placements[id]),[
+    {column:1,row:1,columns:4,rows:3},{column:5,row:1,columns:4,rows:3},{column:9,row:1,columns:4,rows:3},
+    {column:1,row:4,columns:4,rows:3},{column:5,row:4,columns:4,rows:3},{column:9,row:4,columns:4,rows:3},
+  ])
+  assert.equal(layout.widths.weather,'full')
+  assert.equal(layout.widths.upcoming,'half')
+})
+test('desktop packing respects widths, heights, order and hidden cards without overlap',()=>{
+  for(const size of ['small','medium','large'])for(const width of ['third','half','full']){
+    const layout=normalizeHomeWidgetLayout({order:[...HOME_WIDGET_IDS].reverse(),desktopSizes:{notes:size,weather:'large'},
+      desktopWidths:{weather:width,notes:'half',today:'full'},hidden:['lists','unknown','lists']})
+    assert.deepEqual(layout.hidden,['lists'])
+    const desktop=layoutDesktopHomeWidgets(layout),cells=new Set()
+    assert.equal(desktop.placements.lists,undefined)
+    for(const rect of Object.values(desktop.placements)){
+      assert.ok(rect.column>=1&&rect.column+rect.columns-1<=12)
+      assert.ok(rect.row>=1&&rect.row+rect.rows-1<=desktop.rows)
+      for(let x=rect.column;x<rect.column+rect.columns;x++)for(let y=rect.row;y<rect.row+rect.rows;y++){
+        assert.ok(!cells.has(x+':'+y),'desktop tile overlap');cells.add(x+':'+y)
+      }
+    }
+  }
+  assert.deepEqual(layoutDesktopHomeWidgets(normalizeHomeWidgetLayout({hidden:HOME_WIDGET_IDS})),{rows:1,placements:{}})
+})
+test('appearance validates stored color/mode, gives a dark canvas and preserves device-local choice',()=>{
+  assert.deepEqual(normalizeCalendarAppearance({baseColor:'invalid',mode:'bad'}),{baseColor:'#efe7da',mode:'light'})
+  const dark=calendarAppearancePalette({baseColor:'#81b4aa',mode:'dark'})
+  const light=calendarAppearancePalette({baseColor:'#81b4aa',mode:'light'})
+  assert.notEqual(dark.canvas,light.canvas);assert.notEqual(dark.ink,light.ink)
+  assert.notEqual(calendarAppearancePalette({baseColor:'#000000',mode:'light'}).canvas,'#000000')
+  const old=globalThis.window,values=new Map()
+  try{
+    globalThis.window={localStorage:{getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)}}
+    saveCalendarAppearance({baseColor:'#D5E6F4',mode:'dark'})
+    assert.deepEqual(readCalendarAppearance(),{baseColor:'#d5e6f4',mode:'dark'})
+  }finally{if(old===undefined)delete globalThis.window;else globalThis.window=old}
 })
