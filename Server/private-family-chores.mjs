@@ -284,16 +284,15 @@ export function listVerifiedFamilyChores(input, range) {
   if (last < first || last - first >= MAX_WINDOW) throw new FamilyChoreError('Choose a day or a seven-day task window.')
   const manager = canFamilyMemberAct(actor, 'tasks.manage')
   const managesCompletion=canManageFamilyChoreCompletion(actor)
-  if (!manager && !isId(actor.personId)) return []
+  // tasks.view is family-wide within the verified household. Completion and
+  // management remain independently scoped to the server-verified actor;
+  // never expose an author account ID or retired profiles to non-managers.
   const dateFilter = ` WHERE household_id=? AND start_date<=? AND (end_date IS NULL OR end_date>=?)
     AND (stopped_from IS NULL OR stopped_from>?) AND (repeat_rule<>'once' OR start_date>=?)`
-  const filter = manager ? '' : ' AND assigned_person_id=?'
-  const args = [householdId,endDate,startDate,startDate,startDate,...(manager?[]:[actor.personId])]
-  const series = db.prepare(SERIES_SELECT + dateFilter + filter + (manager?'':' AND assigned_retired=0') + ' ORDER BY id LIMIT 501').all(...args)
+  const series = db.prepare(SERIES_SELECT + dateFilter + (manager?'':' AND assigned_retired=0') + ' ORDER BY id LIMIT 501').all(householdId,endDate,startDate,startDate,startDate)
   if (series.length > MAX_SERIES) throw new FamilyChoreError('Too many tasks in this window.')
   const completions = db.prepare(`SELECT series_id AS seriesId, occurrence_date AS date, completed_at AS completedAt, completed_by_user_id AS userId
-    FROM family_chore_completion WHERE household_id=? AND occurrence_date BETWEEN ? AND ?` + filter)
-    .all(householdId,startDate,endDate,...(manager?[]:[actor.personId]))
+    FROM family_chore_completion WHERE household_id=? AND occurrence_date BETWEEN ? AND ?`).all(householdId,startDate,endDate)
   const byOccurrence = new Map(completions.map(c => [c.seriesId + ':' + c.date,c]))
   const skipped = new Set(db.prepare("SELECT series_id AS seriesId, occurrence_date AS date FROM family_chore_audit WHERE household_id=? AND action='skip' AND occurrence_date BETWEEN ? AND ?").all(householdId,startDate,endDate).map(r=>r.seriesId+':'+r.date))
   const rows = []
