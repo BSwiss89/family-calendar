@@ -8,6 +8,7 @@ import {
   normalizeHomeWidgetLayout,
   layoutResizableDesktopHomeWidgets,
   resizeDesktopHomeWidget,
+  moveDesktopHomeWidget,
   DESKTOP_HOME_UNITS,
   type DesktopHomeRects,
   HOME_WIDGET_IDS,
@@ -1418,6 +1419,8 @@ type SortableHomeWidgetProps = {
   onResizeMove?: (columns:number,rows:number) => void
   onResizeEnd?: (cancel:boolean) => void
   onResizeKey?: (columns:number,rows:number) => void
+  onMovePreview?: (column:number,row:number) => void
+  onMoveKey?: (column:number,row:number) => void
   canCustomize?: boolean
   hiddenFromDashboard?: boolean
   onEnterEdit: () => void
@@ -1435,7 +1438,7 @@ function SortableHomeWidget({
   width,
   placement,
   resizing=false,
-  onResizeBegin,onResizeMove,onResizeEnd,onResizeKey,
+  onResizeBegin,onResizeMove,onResizeEnd,onResizeKey,onMovePreview,onMoveKey,
   canCustomize=true,
   hiddenFromDashboard=false,
   onEnterEdit,
@@ -1453,9 +1456,9 @@ function SortableHomeWidget({
     isDragging,
   } = useSortable({
     id,
-    disabled: !enabled||hiddenFromDashboard||resizing,
+    disabled: !enabled||hiddenFromDashboard||resizing||Boolean(placement),
   })
-  const resizeRef=useRef<{pointerId:number;x:number;y:number;columns:number;rows:number;unitX:number;unitY:number}|null>(null)
+  const resizeRef=useRef<{pointerId:number;x:number;y:number;first:number;second:number;unitX:number;unitY:number;kind:'resize'|'move'}|null>(null)
   const holdTimerRef = useRef<number | null>(null)
   const pointerStartRef = useRef({ x: 0, y: 0, pointerId: -1 })
   const cancelHold = useCallback(() => {
@@ -1494,6 +1497,27 @@ function SortableHomeWidget({
     ) > 12) cancelHold()
   }
 
+  function startDesktopGesture(event:PointerEvent<HTMLButtonElement>,kind:'resize'|'move'){
+    if(!placement||!event.isPrimary||event.button!==0)return
+    const grid=event.currentTarget.closest('.home-widget-grid')?.getBoundingClientRect()
+    if(!grid?.width||!grid.height)return
+    event.preventDefault();event.stopPropagation();event.currentTarget.setPointerCapture(event.pointerId)
+    resizeRef.current={pointerId:event.pointerId,x:event.clientX,y:event.clientY,first:kind==='resize'?placement.columns:placement.column,
+      second:kind==='resize'?placement.rows:placement.row,unitX:grid.width/DESKTOP_HOME_UNITS,unitY:grid.height/DESKTOP_HOME_UNITS,kind}
+    onResizeBegin?.()
+  }
+  function moveDesktopGesture(event:PointerEvent<HTMLButtonElement>){
+    const r=resizeRef.current;if(!r||r.pointerId!==event.pointerId)return
+    event.preventDefault();event.stopPropagation()
+    const first=r.first+(event.clientX-r.x)/r.unitX,second=r.second+(event.clientY-r.y)/r.unitY
+    if(r.kind==='resize')onResizeMove?.(first,second);else onMovePreview?.(first,second)
+  }
+  function endDesktopGesture(event:PointerEvent<HTMLButtonElement>){
+    if(resizeRef.current?.pointerId!==event.pointerId)return
+    moveDesktopGesture(event);resizeRef.current=null;onResizeEnd?.(false)
+  }
+  function cancelDesktopGesture(){if(resizeRef.current){resizeRef.current=null;onResizeEnd?.(true)}}
+
   return (
     <section
       ref={setNodeRef}
@@ -1531,10 +1555,20 @@ function SortableHomeWidget({
             type="button"
             ref={setActivatorNodeRef}
             className="home-widget-grip"
-            {...attributes}
-            {...listeners}
-            aria-label={`Drag ${id} card to reorder`}
-            title="Drag to rearrange"
+            {...(placement?{}:attributes)}
+            {...(placement?{}:listeners)}
+            aria-label={placement?`Move ${id} widget`:`Drag ${id} card to reorder`}
+            title={placement?'Drag anywhere on the board; arrow keys also move':'Drag to rearrange'}
+            onPointerDown={placement?event=>startDesktopGesture(event,'move'):undefined}
+            onPointerMove={placement?moveDesktopGesture:undefined}
+            onPointerUp={placement?endDesktopGesture:undefined}
+            onPointerCancel={placement?cancelDesktopGesture:undefined}
+            onLostPointerCapture={placement?cancelDesktopGesture:undefined}
+            onKeyDown={placement?event=>{
+              const dx=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0
+              const dy=event.key==='ArrowDown'?1:event.key==='ArrowUp'?-1:0
+              if(dx||dy){event.preventDefault();event.stopPropagation();onMoveKey?.(placement.column+dx,placement.row+dy)}
+            }:undefined}
           >
             <span className="home-widget-grip-bars" aria-hidden="true">
               <span /><span /><span />
@@ -1542,27 +1576,11 @@ function SortableHomeWidget({
           </button>
           {placement&&onResizeMove ? <button type="button" className="home-widget-corner-resize" data-home-no-hold
             aria-label={`Resize ${id} widget`} title="Drag corner to resize; arrow keys also resize"
-            onPointerDown={event=>{
-              if(!event.isPrimary||event.button!==0)return
-              const grid=event.currentTarget.closest('.home-widget-grid')?.getBoundingClientRect()
-              if(!grid?.width||!grid.height)return
-              event.preventDefault();event.stopPropagation();event.currentTarget.setPointerCapture(event.pointerId)
-              resizeRef.current={pointerId:event.pointerId,x:event.clientX,y:event.clientY,columns:placement.columns,rows:placement.rows,
-                unitX:grid.width/DESKTOP_HOME_UNITS,unitY:grid.height/DESKTOP_HOME_UNITS}
-              onResizeBegin?.()
-            }}
-            onPointerMove={event=>{
-              const r=resizeRef.current;if(!r||r.pointerId!==event.pointerId)return
-              event.preventDefault();event.stopPropagation()
-              onResizeMove(r.columns+(event.clientX-r.x)/r.unitX,r.rows+(event.clientY-r.y)/r.unitY)
-            }}
-            onPointerUp={event=>{
-              if(resizeRef.current?.pointerId!==event.pointerId)return
-              event.preventDefault();event.stopPropagation();resizeRef.current=null
-              onResizeEnd?.(false)
-            }}
-            onPointerCancel={event=>{if(resizeRef.current?.pointerId===event.pointerId){resizeRef.current=null;onResizeEnd?.(true)}}}
-            onLostPointerCapture={()=>{if(resizeRef.current){resizeRef.current=null;onResizeEnd?.(true)}}}
+            onPointerDown={event=>startDesktopGesture(event,'resize')}
+            onPointerMove={moveDesktopGesture}
+            onPointerUp={endDesktopGesture}
+            onPointerCancel={cancelDesktopGesture}
+            onLostPointerCapture={cancelDesktopGesture}
             onKeyDown={event=>{
               const dx=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0
               const dy=event.key==='ArrowDown'?1:event.key==='ArrowUp'?-1:0
@@ -2069,6 +2087,15 @@ useEffect(() => {
     const base=resizeBaseRef.current;if(!base)return
     const next=resizeDesktopHomeWidget(base,visibleHomeWidgets,id,columns,rows)
     if(next){resizePreviewRef.current=next;setDesktopResizePreview(next)}
+  }
+  function previewDesktopMove(id:HomeWidgetId,column:number,row:number){
+    const base=resizeBaseRef.current;if(!base)return
+    const next=moveDesktopHomeWidget(base,visibleHomeWidgets,id,column,row)
+    if(next){resizePreviewRef.current=next;setDesktopResizePreview(next)}
+  }
+  function keyboardDesktopMove(id:HomeWidgetId,column:number,row:number){
+    const next=moveDesktopHomeWidget(desktopHomePlacements,visibleHomeWidgets,id,column,row)
+    if(next)setDesktopHomeRects(current=>({...current,...next}))
   }
   function finishDesktopResize(cancel:boolean){
     if(!cancel&&resizePreviewRef.current){const next=resizePreviewRef.current;setDesktopHomeRects(current=>({...current,...next}))}
@@ -15975,6 +16002,8 @@ createPortal(
   onResizeMove={(columns,rows)=>moveDesktopResize('weather',columns,rows)}
   onResizeEnd={finishDesktopResize}
   onResizeKey={(columns,rows)=>keyboardDesktopResize('weather',columns,rows)}
+  onMovePreview={(column,row)=>previewDesktopMove('weather',column,row)}
+  onMoveKey={(column,row)=>keyboardDesktopMove('weather',column,row)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'weather'
@@ -16001,6 +16030,8 @@ createPortal(
   onResizeMove={(columns,rows)=>moveDesktopResize('today',columns,rows)}
   onResizeEnd={finishDesktopResize}
   onResizeKey={(columns,rows)=>keyboardDesktopResize('today',columns,rows)}
+  onMovePreview={(column,row)=>previewDesktopMove('today',column,row)}
+  onMoveKey={(column,row)=>keyboardDesktopMove('today',column,row)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'today'
@@ -16107,6 +16138,8 @@ createPortal(
   onResizeMove={(columns,rows)=>moveDesktopResize('upcoming',columns,rows)}
   onResizeEnd={finishDesktopResize}
   onResizeKey={(columns,rows)=>keyboardDesktopResize('upcoming',columns,rows)}
+  onMovePreview={(column,row)=>previewDesktopMove('upcoming',column,row)}
+  onMoveKey={(column,row)=>keyboardDesktopMove('upcoming',column,row)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'upcoming'
@@ -16219,6 +16252,8 @@ createPortal(
   onResizeMove={(columns,rows)=>moveDesktopResize('notes',columns,rows)}
   onResizeEnd={finishDesktopResize}
   onResizeKey={(columns,rows)=>keyboardDesktopResize('notes',columns,rows)}
+  onMovePreview={(column,row)=>previewDesktopMove('notes',column,row)}
+  onMoveKey={(column,row)=>keyboardDesktopMove('notes',column,row)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'notes'
@@ -16248,6 +16283,8 @@ createPortal(
   onResizeMove={(columns,rows)=>moveDesktopResize('meals',columns,rows)}
   onResizeEnd={finishDesktopResize}
   onResizeKey={(columns,rows)=>keyboardDesktopResize('meals',columns,rows)}
+  onMovePreview={(column,row)=>previewDesktopMove('meals',column,row)}
+  onMoveKey={(column,row)=>keyboardDesktopMove('meals',column,row)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'meals'
@@ -16351,6 +16388,8 @@ createPortal(
   onResizeMove={(columns,rows)=>moveDesktopResize('lists',columns,rows)}
   onResizeEnd={finishDesktopResize}
   onResizeKey={(columns,rows)=>keyboardDesktopResize('lists',columns,rows)}
+  onMovePreview={(column,row)=>previewDesktopMove('lists',column,row)}
+  onMoveKey={(column,row)=>keyboardDesktopMove('lists',column,row)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'lists'
