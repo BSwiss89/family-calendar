@@ -7,7 +7,7 @@ import {
   FamilyChoreError, familyChoreStorageReady, validateFamilyChoreDraft,
   createFamilyChoreTables, createVerifiedFamilyChores, listVerifiedFamilyChores,
   completeVerifiedFamilyChore, reopenVerifiedFamilyChore, stopVerifiedFamilyChore, canManageFamilyChoreCompletion,
-  editVerifiedFamilyChoreDetails, skipVerifiedFamilyChore,
+  editVerifiedFamilyChoreDetails, skipVerifiedFamilyChore, replaceVerifiedFamilyChoreFuture,
 } from './private-family-chores.mjs'
 
 const ROOT = '/api/family-chores'
@@ -17,6 +17,7 @@ const METHODS = new Map([
   [ROOT+'/reopen',reopenVerifiedFamilyChore],
   [ROOT+'/stop',stopVerifiedFamilyChore],
   [ROOT+'/edit',editVerifiedFamilyChoreDetails],
+  [ROOT+'/edit-future',replaceVerifiedFamilyChoreFuture],
   [ROOT+'/remove',skipVerifiedFamilyChore],
 ])
 // A civil day in the calendar server's configured local timezone (not a
