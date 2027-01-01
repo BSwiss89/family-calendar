@@ -12,7 +12,7 @@ import { registerHousehold, grantHouseholdMembership } from '../Server/household
 import {
   createFamilyChoreTables, createVerifiedFamilyChores, listVerifiedFamilyChores,
   completeVerifiedFamilyChore, reopenVerifiedFamilyChore, stopVerifiedFamilyChore,
-  skipVerifiedFamilyChore,editVerifiedFamilyChoreDetails,familyChoreStorageReady,
+  skipVerifiedFamilyChore,editVerifiedFamilyChoreDetails,replaceVerifiedFamilyChoreFuture,familyChoreStorageReady,
 } from '../Server/private-family-chores.mjs'
 import { installPrivateFamilyChoreHttp, serverChoreDate } from '../Server/private-family-chores-http.mjs'
 import { classifyPrivatePhase1PilotRoute } from '../Server/private-phase1-owner-pilot-gate.mjs'
@@ -321,6 +321,58 @@ test('removed occurrence preserves other dates; editing details never changes co
   assert.deepEqual(x.familyA.prepare('SELECT action FROM family_chore_audit ORDER BY id').all().map(r=>r.action),['complete','edit','reopen','skip'])
 })
 
+test('edit future recurring assignments atomically preserves prior completion, original assignment and other People',t=>{
+  const x=fixture(t);install(x)
+  const [child,sibling]=createVerifiedFamilyChores(x.a(x.ownerA),{...daily,assignedPersonIds:[12,13]})
+  const beforeDate='2026-12-26',tomorrow='2026-12-28'
+  completeVerifiedFamilyChore(x.a(x.childA),{seriesId:child.seriesId,date:beforeDate})
+  completeVerifiedFamilyChore(x.a(x.ownerA),{seriesId:child.seriesId,date:today})
+  const before=x.familyA.prepare('SELECT * FROM family_chore_completion ORDER BY occurrence_date').all()
+  const originalAudit=x.familyA.prepare('SELECT * FROM family_chore_audit ORDER BY id').all()
+  const request={seriesId:child.seriesId,fromDate:tomorrow,draft:{...daily,title:'Evening routine',kind:'routine',
+    routineSlot:'evening',repeat:'weekly',weekdays:[1,3],startDate:tomorrow,assignedPersonIds:[11,13]}}
+  assert.throws(()=>replaceVerifiedFamilyChoreFuture(x.a(x.childA),request),/cannot perform/)
+  assert.throws(()=>replaceVerifiedFamilyChoreFuture({...x.b(x.ownerB),householdDatabase:x.familyA},request),/binding mismatch/)
+  assert.throws(()=>replaceVerifiedFamilyChoreFuture(x.a(x.ownerA),{...request,fromDate:today}),/after today/)
+  assert.throws(()=>replaceVerifiedFamilyChoreFuture(x.a(x.ownerA),{...request,draft:{...request.draft,startDate:today}}),/before the change date/)
+  assert.throws(()=>replaceVerifiedFamilyChoreFuture(x.a(x.ownerA),{...request,draft:{...request.draft,assignedPersonIds:[999]}}),/no longer exists/)
+  assert.equal(x.familyA.prepare('SELECT stopped_from FROM family_chore_series WHERE id=?').get(child.seriesId).stopped_from,null)
+  assert.equal(count(x.familyA,'family_chore_series'),2)
+  const replacement=replaceVerifiedFamilyChoreFuture(x.a(x.adultA),request)
+  assert.deepEqual(replacement.created.map(s=>s.assignedPersonId),[11,13])
+  assert.deepEqual(x.familyA.prepare('SELECT * FROM family_chore_completion ORDER BY occurrence_date').all(),before)
+  assert.deepEqual(x.familyA.prepare('SELECT * FROM family_chore_audit ORDER BY id').all().slice(0,originalAudit.length),originalAudit)
+  const previous=listVerifiedFamilyChores(x.a(x.childA),day(today))
+  assert.equal(previous[0].title,'Feed the pets');assert.ok(previous[0].completedAt)
+  assert.equal(previous[0].seriesId,child.seriesId)
+  const next=listVerifiedFamilyChores(x.a(x.ownerA),day(tomorrow))
+  assert.equal(next.length,3)
+  assert.ok(next.find(r=>r.seriesId===sibling.seriesId))
+  assert.equal(next.filter(r=>r.seriesId===child.seriesId).length,0)
+  assert.deepEqual(next.filter(r=>r.title==='Evening routine').map(r=>[r.assignedPersonId,r.completedAt,r.routineSlot]),[[11,null,'evening'],[13,null,'evening']])
+  assert.equal(listVerifiedFamilyChores(x.a(x.childA),day(tomorrow)).length,0)
+  assert.equal(listVerifiedFamilyChores(x.a(x.ownerA),day('2026-12-29')).filter(r=>r.title==='Evening routine').length,0)
+  assert.throws(()=>replaceVerifiedFamilyChoreFuture(x.a(x.ownerA),request),/Future repeats unavailable/)
+  assert.equal(count(x.familyA,'family_chore_series'),4)
+  assert.equal(count(x.familyB,'family_chore_series'),0)
+  assert.deepEqual(x.familyA.prepare('PRAGMA foreign_key_check').all(),[])
+})
+test('future edit rejects completed future history and existing stopped/one-time series',t=>{
+  const x=fixture(t);install(x)
+  const [{seriesId}]=createVerifiedFamilyChores(x.a(x.ownerA),daily)
+  const tomorrow='2026-12-28'
+  completeVerifiedFamilyChore({...x.a(x.childA),serverLocalDate:tomorrow},{seriesId,date:tomorrow})
+  const request={seriesId,fromDate:tomorrow,draft:{...daily,startDate:tomorrow,assignedPersonIds:[11]}}
+  assert.throws(()=>replaceVerifiedFamilyChoreFuture(x.a(x.ownerA),request),/conflicts with task history/)
+  assert.equal(count(x.familyA,'family_chore_completion'),1)
+  assert.equal(x.familyA.prepare('SELECT stopped_from FROM family_chore_series WHERE id=?').get(seriesId).stopped_from,null)
+  const [once]=createVerifiedFamilyChores(x.a(x.ownerA),{...daily,repeat:'once',startDate:tomorrow})
+  assert.throws(()=>replaceVerifiedFamilyChoreFuture(x.a(x.ownerA),{...request,seriesId:once.seriesId}),/Future repeats unavailable/)
+  const [stopped]=createVerifiedFamilyChores(x.a(x.ownerA),daily)
+  stopVerifiedFamilyChore(x.a(x.ownerA),{seriesId:stopped.seriesId,fromDate:tomorrow})
+  assert.throws(()=>replaceVerifiedFamilyChoreFuture(x.a(x.ownerA),{...request,seriesId:stopped.seriesId}),/Future repeats unavailable/)
+})
+
 test('a replacement People ID never inherits retired assignments or completion history',t=>{
   const x=fixture(t);install(x)
   const [{seriesId}]=createVerifiedFamilyChores(x.a(x.ownerA),daily)
@@ -349,7 +401,7 @@ test('partial task storage and a missing retirement trigger fail closed without 
 
 test('only reviewed dashboard personal routes pass Phase 1; never proxy these or grant Home actions',()=>{
   for(const [method,route] of [['GET','/api/family-chores'],['GET','/api/family-chores?startDate=2026-12-27&endDate=2026-12-27'],
-      ...['','/complete','/reopen','/edit','/remove','/stop'].map(suffix=>['POST','/api/family-chores'+suffix])]){
+      ...['','/complete','/reopen','/edit','/edit-future','/remove','/stop'].map(suffix=>['POST','/api/family-chores'+suffix])]){
     for(const role of ['owner','adult','member']){
       assert.equal(classifyPrivatePhase1PilotRoute(method,route,role,{ownerDashboard:true}),'allowed')
       assert.equal(classifyPrivatePhase1PilotRoute(method,route,role,{ownerDashboard:false}),'denied')
@@ -419,6 +471,17 @@ test('task HTTP handler revalidates session, scope, permissions and supervisor; 
   assert.equal((await call(x.childA,'POST',api+'/reopen',{seriesId:child.seriesId,date})).data.reopened,true)
   assert.equal((await call(x.childA,'POST',api+'/complete',{seriesId:child.seriesId,date})).data.completed,true)
   assert.equal((await call(x.childA,'POST',api+'/remove',{seriesId:child.seriesId,date})).code,403)
+  const tomorrow=serverChoreDate(new Date(Date.now()+24*60*60*1000))
+  const replace={seriesId:child.seriesId,fromDate:tomorrow,draft:{...daily,startDate:tomorrow,assignedPersonIds:[13],title:'Updated pets'}}
+  assert.equal((await call(x.childA,'POST',api+'/edit-future',replace)).code,403)
+  assert.equal((await call(x.ownerB,'POST',api+'/edit-future',replace)).code,404)
+  assert.equal((await call(x.outsider,'POST',api+'/edit-future',replace)).code,403)
+  const replaced=await call(x.adultA,'POST',api+'/edit-future',replace)
+  assert.equal(replaced.code,200);assert.equal(replaced.data.created[0].assignedPersonId,13)
+  assert.equal((await call(x.ownerA,'GET',api)).data.rows.find(r=>r.seriesId===child.seriesId).completedAt!==null,true)
+  assert.equal((await call(x.ownerA,'GET',api+'?startDate='+tomorrow+'&endDate='+tomorrow)).data.rows.find(r=>r.title==='Updated pets').assignedPersonId,13)
+  assert.equal((await call(x.childA,'GET',api+'?startDate='+tomorrow+'&endDate='+tomorrow)).data.rows.length,0)
+
   grant(x,'tasks.completeAssigned',false)
   assert.equal((await call(x.childA,'POST',api+'/complete',{seriesId:child.seriesId,date})).code,403)
   assert.equal((await call(x.childA,'POST',api+'/reopen',{seriesId:child.seriesId,date})).code,403)

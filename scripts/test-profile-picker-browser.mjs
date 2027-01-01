@@ -407,7 +407,7 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
         try{
           const page=await ctx.newPage();page.setDefaultTimeout(15000)
           const manager=scenario.role!=='child'
-          let completed=null,siblingCompleted=null,created=false
+          let completed=null,siblingCompleted=null,created=false,futureEdited=false
           const posts=[]
           await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort())
           await page.route(origin+'/api/**',route=>{
@@ -420,7 +420,7 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
             if(url.pathname==='/api/people')return send(people.map(p=>({...p,image:null})))
             if(url.pathname==='/api/family-chores'&&method==='GET'){
               const startDate=url.searchParams.get('startDate')||today,endDate=url.searchParams.get('endDate')||today
-              const rows=[row(1,people[0],today,completed),{...row(2,people[1],today,siblingCompleted),title:'Pack bag',kind:'routine',dueTime:null,routineSlot:'evening'},row(1,people[0],tomorrow)]
+              const rows=[{...row(1,people[0],today,completed),stoppedFrom:futureEdited?tomorrow:null},{...row(2,people[1],today,siblingCompleted),title:'Pack bag',kind:'routine',dueTime:null,routineSlot:'evening'},futureEdited?{...row(4,people[1],tomorrow),title:'Refill bowls',repeat:'weekly',weekdaysMask:2,startDate:tomorrow}:row(1,people[0],tomorrow)]
               if(created)rows.push({...row(3,people[0],today),title:'Wash dishes',notes:'',dueTime:null})
               return send({today,range:{startDate,endDate},canManage:manager,people:manager?people:[people[0]],
                 rows:rows.filter(r=>r.date>=startDate&&r.date<=endDate&&(manager||r.assignedPersonId===1)).map(r=>({...r,canComplete:manager||r.canComplete,canReopen:manager||(r.canComplete&&r.completedAt!==null)}))})
@@ -431,6 +431,12 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
               if(url.pathname==='/api/family-chores'&&manager){
                 assert.equal(payload.title,'Wash dishes');assert.equal(payload.repeat,'daily');assert.deepEqual(payload.assignedPersonIds,[1])
                 created=true;return send({created:[{seriesId:3,assignedPersonId:1}]},201)
+              }
+              if(url.pathname==='/api/family-chores/edit-future'&&manager){
+                assert.equal(payload.seriesId,1);assert.equal(payload.fromDate,tomorrow)
+                assert.equal(payload.draft.title,'Refill bowls');assert.equal(payload.draft.startDate,tomorrow)
+                assert.equal(payload.draft.repeat,'weekly');assert.deepEqual(payload.draft.weekdays,[1]);assert.deepEqual(payload.draft.assignedPersonIds,[2])
+                futureEdited=true;return send({seriesId:1,fromDate:tomorrow,created:[{seriesId:4,assignedPersonId:2}]})
               }
               if(url.pathname==='/api/family-chores/complete'){
                 assert.equal(payload.date,today)
@@ -458,8 +464,12 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
             const quick=page.getByRole('dialog',{name:'Quick Add actions'})
             await quick.waitFor()
             assert.equal(await quick.getByRole('button',{name:/Add Chore/}).count(),manager?1:0)
-            if(manager)await quick.getByRole('button',{name:/Add Chore/}).tap()
-            else{
+            if(manager){
+              await quick.getByRole('button',{name:/Add Chore/}).tap()
+              const initialModal=page.getByRole('dialog',{name:'Chore editor'})
+              await initialModal.waitFor()
+              await initialModal.getByRole('button',{name:'Cancel',exact:true}).click()
+            }else{
               // Dismiss outside the sheet, then use the existing page selector.
               await page.locator('.quick-add-overlay').tap({position:{x:8,y:8}})
               await page.getByRole('button',{name:/Open page menu/}).tap()
@@ -488,12 +498,16 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
             const add=page.getByRole('button',{name:'Add chore',exact:true})
             await add.waitFor()
             assert.equal(await pageRegion.getByRole('button',{name:/New Chore/}).count(),0)
-            if(scenario.mobile){
-              // Cancel the editor opened by global Quick Add, then exercise the contextual mobile plus.
-              await pageRegion.getByRole('form',{name:'New chore'}).getByRole('button',{name:'Cancel',exact:true}).click()
-            }
+            const board=page.locator('.family-chore-board')
+            const boardBefore=await board.boundingBox()
+            assert.ok(boardBefore,'Chores board exists before opening editor')
             await add.click()
-            const form=pageRegion.getByRole('form',{name:'New chore'})
+            const modal=page.getByRole('dialog',{name:'Chore editor'})
+            await modal.waitFor()
+            assert.equal(await modal.evaluate(el=>el.matches(':modal')),true)
+            const boardBehind=await board.boundingBox()
+            assert.ok(boardBehind&&Math.abs(boardBefore.x-boardBehind.x)<1&&Math.abs(boardBefore.y-boardBehind.y)<1&&Math.abs(boardBefore.width-boardBehind.width)<1,'Modal must not move the Chores board')
+            const form=modal.getByRole('form',{name:'New chore'})
             await form.waitFor()
             await form.getByLabel('Title',{exact:true}).fill('Wash dishes')
             await form.getByLabel('Repeat',{exact:true}).selectOption('daily')
@@ -506,6 +520,28 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
             await pageRegion.getByRole('button',{name:'Uncheck Pack bag',exact:true}).click()
             await pageRegion.getByRole('button',{name:'Complete Pack bag',exact:true}).waitFor()
             assert.equal(posts.length,3)
+            await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).click()
+            await pageRegion.getByRole('button',{name:'Uncheck Feed pets',exact:true}).waitFor()
+            await pageRegion.getByRole('button',{name:'Manage Feed pets',exact:true}).click()
+            await pageRegion.getByRole('button',{name:'Edit future repeats',exact:true}).click()
+            const future=page.getByRole('dialog',{name:'Chore editor'}).getByRole('form',{name:'Edit future repeats'})
+            await future.waitFor()
+            assert.equal(await future.getByLabel('Changes begin',{exact:true}).inputValue(),tomorrow)
+            assert.equal(await future.getByLabel('New start date',{exact:true}).inputValue(),tomorrow)
+            assert.equal(await future.getByLabel('Fixture Member',{exact:true}).isChecked(),true)
+            await future.getByLabel('Title',{exact:true}).fill('Refill bowls')
+            await future.getByLabel('Repeat',{exact:true}).selectOption('weekly')
+            await future.getByRole('button',{name:'Mon',exact:true}).click()
+            await future.getByLabel('Fixture Member',{exact:true}).uncheck()
+            await future.getByLabel('Fixture Sibling',{exact:true}).check()
+            await future.getByRole('button',{name:'Save future changes',exact:true}).click()
+            await pageRegion.getByText('Refill bowls',{exact:true}).waitFor()
+            assert.equal(await pageRegion.getByText('Feed pets',{exact:true}).count(),0)
+            assert.equal(await pageRegion.getByRole('button',{name:'Complete Refill bowls',exact:true}).count(),0)
+            await pageRegion.getByRole('button',{name:'Today',exact:true}).click()
+            await pageRegion.getByRole('button',{name:'Uncheck Feed pets',exact:true}).waitFor()
+            assert.equal(await pageRegion.getByText('Refill bowls',{exact:true}).count(),0)
+            assert.equal(posts.length,5)
           }else{
             assert.equal(await pageRegion.getByRole('button',{name:/New Chore|Manage Feed pets/}).count(),0)
             const childPlus=page.getByRole('button',{name:/Tap for Quick Add/})
