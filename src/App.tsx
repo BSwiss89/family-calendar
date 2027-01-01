@@ -6,7 +6,10 @@ import {
   readHomeWidgetLayout,
   saveHomeWidgetLayout,
   normalizeHomeWidgetLayout,
-  layoutDesktopHomeWidgets,
+  layoutResizableDesktopHomeWidgets,
+  resizeDesktopHomeWidget,
+  DESKTOP_HOME_UNITS,
+  type DesktopHomeRects,
   HOME_WIDGET_IDS,
   type DesktopHomeWidgetWidth,
   type DesktopWidgetPlacement,
@@ -1410,6 +1413,10 @@ type SortableHomeWidgetProps = {
   height: HomeWidgetSize
   width: HomeWidgetWidth | DesktopHomeWidgetWidth
   placement?: DesktopWidgetPlacement
+  onResizeBegin?: () => void
+  onResizeMove?: (columns:number,rows:number) => void
+  onResizeEnd?: (cancel:boolean) => void
+  onResizeKey?: (columns:number,rows:number) => void
   canCustomize?: boolean
   hiddenFromDashboard?: boolean
   onEnterEdit: () => void
@@ -1426,6 +1433,7 @@ function SortableHomeWidget({
   height,
   width,
   placement,
+  onResizeBegin,onResizeMove,onResizeEnd,onResizeKey,
   canCustomize=true,
   hiddenFromDashboard=false,
   onEnterEdit,
@@ -1445,6 +1453,7 @@ function SortableHomeWidget({
     id,
     disabled: !enabled||hiddenFromDashboard,
   })
+  const resizeRef=useRef<{pointerId:number;x:number;y:number;columns:number;rows:number;unitX:number;unitY:number}|null>(null)
   const holdTimerRef = useRef<number | null>(null)
   const pointerStartRef = useRef({ x: 0, y: 0, pointerId: -1 })
   const cancelHold = useCallback(() => {
@@ -1529,7 +1538,34 @@ function SortableHomeWidget({
               <span /><span /><span />
             </span>
           </button>
-          <div className="home-widget-layout-controls">
+          {placement&&onResizeMove ? <button type="button" className="home-widget-corner-resize" data-home-no-hold
+            aria-label={`Resize ${id} widget`} title="Drag corner to resize; arrow keys also resize"
+            onPointerDown={event=>{
+              if(!event.isPrimary||event.button!==0)return
+              const grid=event.currentTarget.closest('.home-widget-grid')?.getBoundingClientRect()
+              if(!grid?.width||!grid.height)return
+              event.preventDefault();event.stopPropagation();event.currentTarget.setPointerCapture(event.pointerId)
+              resizeRef.current={pointerId:event.pointerId,x:event.clientX,y:event.clientY,columns:placement.columns,rows:placement.rows,
+                unitX:grid.width/DESKTOP_HOME_UNITS,unitY:grid.height/DESKTOP_HOME_UNITS}
+              onResizeBegin?.()
+            }}
+            onPointerMove={event=>{
+              const r=resizeRef.current;if(!r||r.pointerId!==event.pointerId)return
+              event.preventDefault();event.stopPropagation()
+              onResizeMove(r.columns+(event.clientX-r.x)/r.unitX,r.rows+(event.clientY-r.y)/r.unitY)
+            }}
+            onPointerUp={event=>{
+              if(resizeRef.current?.pointerId!==event.pointerId)return
+              event.preventDefault();event.stopPropagation();resizeRef.current=null
+              onResizeEnd?.(false)
+            }}
+            onPointerCancel={event=>{if(resizeRef.current?.pointerId===event.pointerId){resizeRef.current=null;onResizeEnd?.(true)}}}
+            onLostPointerCapture={()=>{if(resizeRef.current){resizeRef.current=null;onResizeEnd?.(true)}}}
+            onKeyDown={event=>{
+              const dx=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0
+              const dy=event.key==='ArrowDown'?1:event.key==='ArrowUp'?-1:0
+              if(dx||dy){event.preventDefault();event.stopPropagation();onResizeKey?.(placement.columns+dx,placement.rows+dy)}
+            }}><span aria-hidden="true" /></button> : <div className="home-widget-layout-controls">
             <button
               type="button"
               className="home-widget-resize-button"
@@ -1548,7 +1584,7 @@ function SortableHomeWidget({
             >
               Width: {width}
             </button>
-          </div>
+          </div>}
         </>
       )}
       {children}
@@ -2010,6 +2046,10 @@ useEffect(() => {
   const [desktopHomeSizes,setDesktopHomeSizes]=useState(initialHomeLayout.desktopSizes)
   const [desktopHomeWidths,setDesktopHomeWidths]=useState(initialHomeLayout.desktopWidths)
   const [hiddenHomeWidgets,setHiddenHomeWidgets]=useState(initialHomeLayout.hidden)
+  const [desktopHomeRects,setDesktopHomeRects]=useState<DesktopHomeRects>(initialHomeLayout.desktopRects??{})
+  const [desktopResizePreview,setDesktopResizePreview]=useState<DesktopHomeRects|null>(null)
+  const resizeBaseRef=useRef<DesktopHomeRects|null>(null)
+  const resizePreviewRef=useRef<DesktopHomeRects|null>(null)
   const [desktopHome,setDesktopHome]=useState(()=>window.matchMedia('(min-width: 761px)').matches)
   useEffect(()=>{
     const query=window.matchMedia('(min-width: 761px)')
@@ -2018,8 +2058,23 @@ useEffect(() => {
     return()=>query.removeEventListener('change',changed)
   },[])
   const visibleHomeWidgets=homeWidgetOrder.filter(id=>!hiddenHomeWidgets.includes(id))
-  const desktopHomeLayout=layoutDesktopHomeWidgets({order:homeWidgetOrder,sizes:initialHomeLayout.sizes,widths:homeWidgetWidths,
-    desktopSizes:desktopHomeSizes,desktopWidths:desktopHomeWidths,hidden:hiddenHomeWidgets})
+  const homeLayout={order:homeWidgetOrder,sizes:initialHomeLayout.sizes,widths:homeWidgetWidths,
+    desktopSizes:desktopHomeSizes,desktopWidths:desktopHomeWidths,hidden:hiddenHomeWidgets,desktopRects:desktopHomeRects}
+  const desktopHomePlacements=desktopResizePreview??layoutResizableDesktopHomeWidgets(homeLayout)
+  function startDesktopResize(){resizeBaseRef.current=desktopHomePlacements;resizePreviewRef.current=null}
+  function moveDesktopResize(id:HomeWidgetId,columns:number,rows:number){
+    const base=resizeBaseRef.current;if(!base)return
+    const next=resizeDesktopHomeWidget(base,visibleHomeWidgets,id,columns,rows)
+    if(next){resizePreviewRef.current=next;setDesktopResizePreview(next)}
+  }
+  function finishDesktopResize(cancel:boolean){
+    if(!cancel&&resizePreviewRef.current){const next=resizePreviewRef.current;setDesktopHomeRects(current=>({...current,...next}))}
+    resizeBaseRef.current=null;resizePreviewRef.current=null;setDesktopResizePreview(null)
+  }
+  function keyboardDesktopResize(id:HomeWidgetId,columns:number,rows:number){
+    const next=resizeDesktopHomeWidget(desktopHomePlacements,visibleHomeWidgets,id,columns,rows)
+    if(next)setDesktopHomeRects(current=>({...current,...next}))
+  }
   const shownHomeSize=(id:HomeWidgetId,mobile:HomeWidgetSize)=>desktopHome?desktopHomeSizes[id]:mobile
   const shownHomeWidth=(id:HomeWidgetId)=>desktopHome?desktopHomeWidths[id]:homeWidgetWidths[id]
   const cycleHomeSize=(height:HomeWidgetSize):HomeWidgetSize=>height==='small'?'medium':height==='medium'?'large':'small'
@@ -2032,7 +2087,7 @@ useEffect(() => {
   function resetHomeLayout(){
     const reset=normalizeHomeWidgetLayout(null)
     setHomeWidgetOrder(reset.order);setHiddenHomeWidgets(reset.hidden)
-    if(desktopHome){setDesktopHomeSizes(reset.desktopSizes);setDesktopHomeWidths(reset.desktopWidths)}
+    if(desktopHome){setDesktopHomeSizes(reset.desktopSizes);setDesktopHomeWidths(reset.desktopWidths);setDesktopHomeRects({});setDesktopResizePreview(null)}
     else {setHomeWeatherSize(reset.sizes.weather);setHomeTodaySize(reset.sizes.today);setHomeUpcomingSize(reset.sizes.upcoming);setHomeNotesSize(reset.sizes.notes);setHomeMealsSize(reset.sizes.meals);setHomeListsSize(reset.sizes.lists);setHomeWidgetWidths(reset.widths)}
   }
 
@@ -2048,7 +2103,7 @@ useEffect(() => {
         lists: homeListsSize,
       },
       widths: homeWidgetWidths,
-      desktopSizes:desktopHomeSizes,desktopWidths:desktopHomeWidths,hidden:hiddenHomeWidgets,
+      desktopSizes:desktopHomeSizes,desktopWidths:desktopHomeWidths,hidden:hiddenHomeWidgets,desktopRects:desktopHomeRects,
     })
   }, [
     homeWidgetOrder,
@@ -2058,7 +2113,7 @@ useEffect(() => {
     homeNotesSize,
     homeMealsSize,
     homeListsSize,
-    homeWidgetWidths,desktopHomeSizes,desktopHomeWidths,hiddenHomeWidgets,
+    homeWidgetWidths,desktopHomeSizes,desktopHomeWidths,hiddenHomeWidgets,desktopHomeRects,
   ])
 
 const [mealsView, setMealsView] =
@@ -5664,6 +5719,10 @@ function handleHomeWidgetDragEnd(
       newIndex
     )
   })
+  if(desktopHome){
+    const oldIndex=homeWidgetOrder.indexOf(active.id as HomeWidgetId),newIndex=homeWidgetOrder.indexOf(over.id as HomeWidgetId)
+    if(oldIndex>=0&&newIndex>=0){const next=layoutResizableDesktopHomeWidgets({...homeLayout,order:arrayMove(homeWidgetOrder,oldIndex,newIndex),desktopRects:desktopHomePlacements},true);setDesktopHomeRects(current=>({...current,...next}))}
+  }
 }
 
   const year = viewDate.getFullYear()
@@ -15898,7 +15957,7 @@ createPortal(
 
     <div
   className={`home-widget-grid ${isEditingHome?'home-widget-grid-editing':''}${desktopHome?' home-widget-grid-desktop':''}`}
-  style={desktopHome?{ '--home-grid-rows':desktopHomeLayout.rows } as CSSProperties:undefined}
+  style={desktopHome?{ '--home-grid-rows':DESKTOP_HOME_UNITS,'--home-grid-columns':DESKTOP_HOME_UNITS } as CSSProperties:undefined}
 >
   {visibleHomeWidgets.length===0&&<div className="home-empty-dashboard">No widgets shown. {canManageRoutineSettings&&<button type="button" onClick={()=>{if(!protectOwnerSettings||settingsToken)setIsEditingHome(true);else setMobileSettingsOpen(true)}}>Customize Home</button>}</div>}
      
@@ -15907,7 +15966,11 @@ createPortal(
   enabled={isEditingHome}
   hiddenFromDashboard={hiddenHomeWidgets.includes('weather')}
   canCustomize={canManageRoutineSettings}
-  placement={desktopHome?desktopHomeLayout.placements.weather:undefined}
+  placement={desktopHome?desktopHomePlacements.weather:undefined}
+  onResizeBegin={startDesktopResize}
+  onResizeMove={(columns,rows)=>moveDesktopResize('weather',columns,rows)}
+  onResizeEnd={finishDesktopResize}
+  onResizeKey={(columns,rows)=>keyboardDesktopResize('weather',columns,rows)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'weather'
@@ -15928,7 +15991,11 @@ createPortal(
   enabled={isEditingHome}
   hiddenFromDashboard={hiddenHomeWidgets.includes('today')}
   canCustomize={canManageRoutineSettings}
-  placement={desktopHome?desktopHomeLayout.placements.today:undefined}
+  placement={desktopHome?desktopHomePlacements.today:undefined}
+  onResizeBegin={startDesktopResize}
+  onResizeMove={(columns,rows)=>moveDesktopResize('today',columns,rows)}
+  onResizeEnd={finishDesktopResize}
+  onResizeKey={(columns,rows)=>keyboardDesktopResize('today',columns,rows)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'today'
@@ -16029,7 +16096,11 @@ createPortal(
   enabled={isEditingHome}
   hiddenFromDashboard={hiddenHomeWidgets.includes('upcoming')}
   canCustomize={canManageRoutineSettings}
-  placement={desktopHome?desktopHomeLayout.placements.upcoming:undefined}
+  placement={desktopHome?desktopHomePlacements.upcoming:undefined}
+  onResizeBegin={startDesktopResize}
+  onResizeMove={(columns,rows)=>moveDesktopResize('upcoming',columns,rows)}
+  onResizeEnd={finishDesktopResize}
+  onResizeKey={(columns,rows)=>keyboardDesktopResize('upcoming',columns,rows)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'upcoming'
@@ -16136,7 +16207,11 @@ createPortal(
   enabled={isEditingHome}
   hiddenFromDashboard={hiddenHomeWidgets.includes('notes')}
   canCustomize={canManageRoutineSettings}
-  placement={desktopHome?desktopHomeLayout.placements.notes:undefined}
+  placement={desktopHome?desktopHomePlacements.notes:undefined}
+  onResizeBegin={startDesktopResize}
+  onResizeMove={(columns,rows)=>moveDesktopResize('notes',columns,rows)}
+  onResizeEnd={finishDesktopResize}
+  onResizeKey={(columns,rows)=>keyboardDesktopResize('notes',columns,rows)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'notes'
@@ -16160,7 +16235,11 @@ createPortal(
   enabled={isEditingHome}
   hiddenFromDashboard={hiddenHomeWidgets.includes('meals')}
   canCustomize={canManageRoutineSettings}
-  placement={desktopHome?desktopHomeLayout.placements.meals:undefined}
+  placement={desktopHome?desktopHomePlacements.meals:undefined}
+  onResizeBegin={startDesktopResize}
+  onResizeMove={(columns,rows)=>moveDesktopResize('meals',columns,rows)}
+  onResizeEnd={finishDesktopResize}
+  onResizeKey={(columns,rows)=>keyboardDesktopResize('meals',columns,rows)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'meals'
@@ -16258,7 +16337,11 @@ createPortal(
   enabled={isEditingHome}
   hiddenFromDashboard={hiddenHomeWidgets.includes('lists')}
   canCustomize={canManageRoutineSettings}
-  placement={desktopHome?desktopHomeLayout.placements.lists:undefined}
+  placement={desktopHome?desktopHomePlacements.lists:undefined}
+  onResizeBegin={startDesktopResize}
+  onResizeMove={(columns,rows)=>moveDesktopResize('lists',columns,rows)}
+  onResizeEnd={finishDesktopResize}
+  onResizeKey={(columns,rows)=>keyboardDesktopResize('lists',columns,rows)}
   onEnterEdit={() => setIsEditingHome(true)}
   order={homeWidgetOrder.indexOf(
     'lists'
