@@ -37,6 +37,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pinned LIVE baseline fetch failed.' }
           node scripts/audit-household-live-parity.mjs --require-preserved-features
           if ($LASTEXITCODE -ne 0) { throw 'Baseline LIVE feature or household foundation file missing.' }
+      - name: Parse reviewed monthly reboot script and embedded Node control (never execute)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = (Resolve-Path 'scripts/monthly-restart-reviewed-test.ps1').Path
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count) { $errors | Format-List; throw 'Windows PowerShell 5.1 parse failed' }
+          $source = Get-Content -LiteralPath $file -Raw
+          $match = [regex]::Match($source, '(?s)\$control=@''\r?\n(.*?)\r?\n''@')
+          if (!$match.Success) { throw 'Embedded control missing' }
+          $tmp = Join-Path $env:RUNNER_TEMP 'monthly-reviewed-control.mjs'
+          [IO.File]::WriteAllText($tmp,$match.Groups[1].Value,[Text.UTF8Encoding]::new($false))
+          node --check $tmp
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded Node control failed syntax check' }
       - name: Verify shared calendar recurrence parsing and occurrence boundaries
         run: node --test scripts/test-calendar-recurrence.mjs
       - name: Verify shared server input validation preserves LIVE TEST behavior
