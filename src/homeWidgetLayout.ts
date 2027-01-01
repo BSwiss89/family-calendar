@@ -5,7 +5,11 @@ export const HOME_WIDGET_IDS = [
   'notes',
   'meals',
   'lists',
+  'week',
+  'photos',
 ] as const
+export const CORE_HOME_WIDGET_IDS=HOME_WIDGET_IDS.slice(0,6)
+export const OPTIONAL_HOME_WIDGET_IDS=['week','photos'] as const
 
 export type HomeWidgetId = (typeof HOME_WIDGET_IDS)[number]
 export type HomeWidgetSize = 'small' | 'medium' | 'large'
@@ -31,6 +35,7 @@ const DEFAULT_SIZES: Record<HomeWidgetId, HomeWidgetSize> = {
   notes: 'medium',
   meals: 'medium',
   lists: 'large',
+  week:'large',photos:'medium',
 }
 
 // Preserve the established initial full-width / compact Home arrangement.
@@ -42,13 +47,14 @@ const DEFAULT_WIDTHS: Record<HomeWidgetId, HomeWidgetWidth> = {
   notes: 'full',
   meals: 'full',
   lists: 'full',
+  week:'full',photos:'full',
 }
 
 const DEFAULT_DESKTOP_SIZES: Record<HomeWidgetId, HomeWidgetSize> = {
-  weather:'medium',today:'medium',upcoming:'medium',notes:'medium',meals:'medium',lists:'medium',
+  weather:'medium',today:'medium',upcoming:'medium',notes:'medium',meals:'medium',lists:'medium',week:'medium',photos:'medium',
 }
 const DEFAULT_DESKTOP_WIDTHS: Record<HomeWidgetId, DesktopHomeWidgetWidth> = {
-  weather:'third',today:'third',upcoming:'third',notes:'third',meals:'third',lists:'third',
+  weather:'third',today:'third',upcoming:'third',notes:'third',meals:'third',lists:'third',week:'half',photos:'third',
 }
 
 export function normalizeHomeWidgetLayout(value: unknown): HomeWidgetLayout {
@@ -56,12 +62,12 @@ export function normalizeHomeWidgetLayout(value: unknown): HomeWidgetLayout {
     ? value as Record<string, unknown>
     : {}
   const proposedOrder = source.order
-  const order = Array.isArray(proposedOrder) &&
-    proposedOrder.length === HOME_WIDGET_IDS.length &&
-    HOME_WIDGET_IDS.every((id) => proposedOrder.includes(id)) &&
-    new Set(proposedOrder).size === HOME_WIDGET_IDS.length
-      ? proposedOrder as HomeWidgetId[]
-      : [...HOME_WIDGET_IDS]
+  const validOrder=Array.isArray(proposedOrder)&&
+    CORE_HOME_WIDGET_IDS.every(id=>proposedOrder.includes(id))&&
+    proposedOrder.every(id=>HOME_WIDGET_IDS.includes(id as HomeWidgetId))&&
+    new Set(proposedOrder).size===proposedOrder.length
+  const savedOrder=validOrder?proposedOrder as HomeWidgetId[]:[...CORE_HOME_WIDGET_IDS]
+  const order=[...savedOrder,...HOME_WIDGET_IDS.filter(id=>!savedOrder.includes(id))]
   const storedSizes = source.sizes && typeof source.sizes === 'object' && !Array.isArray(source.sizes)
     ? source.sizes as Record<string, unknown>
     : {}
@@ -93,8 +99,8 @@ export function normalizeHomeWidgetLayout(value: unknown): HomeWidgetLayout {
     if(height==='small'||height==='medium'||height==='large')desktopSizes[id]=height
     if(width==='third'||width==='half'||width==='full')desktopWidths[id]=width
   }
-  const hidden=Array.isArray(source.hidden)
-    ?HOME_WIDGET_IDS.filter(id=>(source.hidden as unknown[]).includes(id)):[]
+  const storedHidden=Array.isArray(source.hidden)?source.hidden:[]
+  const hidden=HOME_WIDGET_IDS.filter(id=>storedHidden.includes(id)||(!savedOrder.includes(id)&&OPTIONAL_HOME_WIDGET_IDS.some(optional=>optional===id)))
   return { order: [...order], sizes, widths,desktopSizes,desktopWidths,hidden:[...hidden],desktopRects:normalizeDesktopRects(source.desktopRects) }
 }
 
@@ -172,11 +178,11 @@ function normalizeDesktopRects(value:unknown):DesktopHomeRects|undefined{
 const overlaps=(a:DesktopWidgetPlacement,b:DesktopWidgetPlacement)=>
   a.column<b.column+b.columns&&b.column<a.column+a.columns&&a.row<b.row+b.rows&&b.row<a.row+a.rows
 function seedDesktopRects(layout:HomeWidgetLayout):DesktopHomeRects{
-  const old=layoutDesktopHomeWidgets({...layout,hidden:[]})
+  const old=layoutDesktopHomeWidgets({...layout,hidden:[...OPTIONAL_HOME_WIDGET_IDS]})
   const result:DesktopHomeRects={}
   for(const id of HOME_WIDGET_IDS){
     const r=old.placements[id]
-    if(!r)continue
+    if(!r){result[id]={column:1,row:1,columns:id==='week'?12:8,rows:8};continue}
     const row=Math.round((r.row-1)*DESKTOP_HOME_UNITS/old.rows)+1
     const bottom=Math.round((r.row+r.rows-1)*DESKTOP_HOME_UNITS/old.rows)
     result[id]={column:(r.column-1)*2+1,row,columns:r.columns*2,rows:Math.max(MIN_ROWS,bottom-row+1)}
@@ -229,7 +235,8 @@ export function layoutResizableDesktopHomeWidgets(layout:HomeWidgetLayout,reorde
   // A legacy preset can have crowded geometry. Fall back to the always
   // valid three-by-two arrangement rather than lose a visible card.
   const defaults:DesktopHomeRects={}
-  order.forEach((id,i)=>{defaults[id]={column:(i%3)*8+1,row:Math.floor(i/3)*12+1,columns:8,rows:12}})
+  const across=order.length>6?4:3,width=DESKTOP_HOME_UNITS/across
+  order.forEach((id,i)=>{defaults[id]={column:(i%across)*width+1,row:Math.floor(i/across)*12+1,columns:width,rows:12}})
   return defaults
 }
 function repackForPriority(order:HomeWidgetId[],rects:DesktopHomeRects,id:HomeWidgetId,chosen:DesktopWidgetPlacement):DesktopHomeRects|null{
