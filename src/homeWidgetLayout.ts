@@ -19,6 +19,7 @@ export type HomeWidgetLayout = {
   desktopSizes: Record<HomeWidgetId, HomeWidgetSize>
   desktopWidths: Record<HomeWidgetId, DesktopHomeWidgetWidth>
   hidden: HomeWidgetId[]
+  desktopRects?: DesktopHomeRects
 }
 
 const STORAGE_KEY = 'family-calendar-home-widget-layout-v2'
@@ -94,7 +95,7 @@ export function normalizeHomeWidgetLayout(value: unknown): HomeWidgetLayout {
   }
   const hidden=Array.isArray(source.hidden)
     ?HOME_WIDGET_IDS.filter(id=>(source.hidden as unknown[]).includes(id)):[]
-  return { order: [...order], sizes, widths,desktopSizes,desktopWidths,hidden:[...hidden] }
+  return { order: [...order], sizes, widths,desktopSizes,desktopWidths,hidden:[...hidden],desktopRects:normalizeDesktopRects(source.desktopRects) }
 }
 
 export function readHomeWidgetLayout(): HomeWidgetLayout {
@@ -149,4 +150,124 @@ export function layoutDesktopHomeWidgets(layout:HomeWidgetLayout):{
     placements[id]=found
   }
   return {rows:Math.max(1,usedRows),placements}
+}
+
+/** Fixed, fine-grained desktop board. Grid tracks stay the same size while
+ * dragging; only the chosen rectangle and colliding neighbors change. */
+export const DESKTOP_HOME_UNITS=24
+const MIN_COLUMNS=5,MIN_ROWS=4
+export type DesktopHomeRects=Partial<Record<HomeWidgetId,DesktopWidgetPlacement>>
+function normalizeDesktopRects(value:unknown):DesktopHomeRects|undefined{
+  if(!value||typeof value!=='object'||Array.isArray(value))return undefined
+  const result:DesktopHomeRects={}
+  for(const id of HOME_WIDGET_IDS){
+    const r=(value as Record<string,unknown>)[id]
+    if(!r||typeof r!=='object')continue
+    const {column,row,columns,rows}=r as DesktopWidgetPlacement
+    if([column,row,columns,rows].every(Number.isInteger)&&column>=1&&row>=1&&columns>=MIN_COLUMNS&&rows>=MIN_ROWS&&column+columns-1<=DESKTOP_HOME_UNITS&&row+rows-1<=DESKTOP_HOME_UNITS)
+      result[id]={column,row,columns,rows}
+  }
+  return Object.keys(result).length?result:undefined
+}
+const overlaps=(a:DesktopWidgetPlacement,b:DesktopWidgetPlacement)=>
+  a.column<b.column+b.columns&&b.column<a.column+a.columns&&a.row<b.row+b.rows&&b.row<a.row+a.rows
+function seedDesktopRects(layout:HomeWidgetLayout):DesktopHomeRects{
+  const old=layoutDesktopHomeWidgets({...layout,hidden:[]})
+  const result:DesktopHomeRects={}
+  for(const id of HOME_WIDGET_IDS){
+    const r=old.placements[id]
+    if(!r)continue
+    const row=Math.round((r.row-1)*DESKTOP_HOME_UNITS/old.rows)+1
+    const bottom=Math.round((r.row+r.rows-1)*DESKTOP_HOME_UNITS/old.rows)
+    result[id]={column:(r.column-1)*2+1,row,columns:r.columns*2,rows:Math.max(MIN_ROWS,bottom-row+1)}
+  }
+  return result
+}
+function packRects(order:HomeWidgetId[],source:DesktopHomeRects,priority?:{id:HomeWidgetId;rect:DesktopWidgetPlacement},reorder=false):DesktopHomeRects|null{
+  const placed:DesktopHomeRects={}
+  const used:DesktopWidgetPlacement[]=[]
+  if(priority){placed[priority.id]=priority.rect;used.push(priority.rect)}
+  function find(columns:number,rows:number,preferred?:DesktopWidgetPlacement){
+    let winner:DesktopWidgetPlacement|undefined,best=Infinity
+    for(let row=1;row+rows-1<=DESKTOP_HOME_UNITS;row++)for(let column=1;column+columns-1<=DESKTOP_HOME_UNITS;column++){
+      const r={column,row,columns,rows}
+      if(used.some(other=>overlaps(other,r)))continue
+      if(!preferred)return r
+      const distance=Math.abs(row-preferred.row)+Math.abs(column-preferred.column)
+      if(distance<best){winner=r;best=distance;if(!distance)return winner}
+    }
+    return winner
+  }
+  for(const id of order){
+    if(id===priority?.id)continue
+    const tile=source[id]??{column:1,row:1,columns:8,rows:12}
+    const width=Math.max(MIN_COLUMNS,tile.columns),height=Math.max(MIN_ROWS,tile.rows)
+    const preferred=reorder?undefined:tile
+    let found=find(width,height,preferred)
+    if(!found){
+      // Move at full dimensions first. Only if there is no contiguous
+      // space, try the largest smaller rectangle that can fit.
+      const choices:{columns:number;rows:number;loss:number}[]=[]
+      for(let columns=width;columns>=MIN_COLUMNS;columns--)for(let rows=height;rows>=MIN_ROWS;rows--){
+        if(columns===width&&rows===height)continue
+        choices.push({columns,rows,loss:width*height-columns*rows})
+      }
+      choices.sort((a,b)=>a.loss-b.loss||Math.abs(a.columns/width-a.rows/height)-Math.abs(b.columns/width-b.rows/height))
+      for(const {columns,rows} of choices){found=find(columns,rows,preferred);if(found)break}
+    }
+    if(!found)return null
+    placed[id]=found;used.push(found)
+  }
+  return placed
+}
+export function layoutResizableDesktopHomeWidgets(layout:HomeWidgetLayout,reorder=false):DesktopHomeRects{
+  const seeds=seedDesktopRects(layout)
+  const source={...seeds,...normalizeDesktopRects(layout.desktopRects)}
+  const order=layout.order.filter(id=>!layout.hidden.includes(id))
+  const packed=packRects(order,source,undefined,reorder)
+  if(packed)return packed
+  // A legacy preset can have crowded geometry. Fall back to the always
+  // valid three-by-two arrangement rather than lose a visible card.
+  const defaults:DesktopHomeRects={}
+  order.forEach((id,i)=>{defaults[id]={column:(i%3)*8+1,row:Math.floor(i/3)*12+1,columns:8,rows:12}})
+  return defaults
+}
+function repackForPriority(order:HomeWidgetId[],rects:DesktopHomeRects,id:HomeWidgetId,chosen:DesktopWidgetPlacement):DesktopHomeRects|null{
+  const priority={id,rect:chosen}
+  const preferred=packRects(order,rects,priority)
+  if(preferred)return preferred
+  const compact=packRects(order,rects,priority,true)
+  if(compact)return compact
+  // If a greedy fit uses up a narrow lane, reserve room for every remaining
+  // widget before relaxing the preferred sizes. Never shrink the active tile.
+  for(const factor of [.9,.8,.7,.6,.5,0]){
+    const smaller:DesktopHomeRects={}
+    for(const other of order){
+      const r=rects[other]
+      if(!r)continue
+      smaller[other]=other===id?r:{...r,columns:Math.max(MIN_COLUMNS,Math.floor(r.columns*factor)),rows:Math.max(MIN_ROWS,Math.floor(r.rows*factor))}
+    }
+    const result=packRects(order,smaller,priority)
+    if(result)return result
+  }
+  return null
+}
+export function resizeDesktopHomeWidget(rects:DesktopHomeRects,order:HomeWidgetId[],id:HomeWidgetId,columns:number,rows:number):DesktopHomeRects|null{
+  const r=rects[id]
+  if(!r||!Number.isFinite(columns)||!Number.isFinite(rows))return null
+  const chosen={column:r.column,row:r.row,columns:Math.max(MIN_COLUMNS,Math.min(DESKTOP_HOME_UNITS-r.column+1,Math.round(columns))),
+    rows:Math.max(MIN_ROWS,Math.min(DESKTOP_HOME_UNITS-r.row+1,Math.round(rows)))}
+  if(chosen.columns===r.columns&&chosen.rows===r.rows)return rects
+  return repackForPriority(order,rects,id,chosen)
+}
+
+/** Move an existing rectangle to a snapped board position, preserving its size.
+ * Repack neighbors using the same collision rules as corner resizing. */
+export function moveDesktopHomeWidget(rects:DesktopHomeRects,order:HomeWidgetId[],id:HomeWidgetId,column:number,row:number):DesktopHomeRects|null{
+  const r=rects[id]
+  if(!r||!Number.isFinite(column)||!Number.isFinite(row))return null
+  const chosen={...r,column:Math.max(1,Math.min(DESKTOP_HOME_UNITS-r.columns+1,Math.round(column))),
+    row:Math.max(1,Math.min(DESKTOP_HOME_UNITS-r.rows+1,Math.round(row)))}
+  if(chosen.column===r.column&&chosen.row===r.row)return rects
+  return repackForPriority(order,rects,id,chosen)
 }

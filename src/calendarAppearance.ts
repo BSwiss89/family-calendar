@@ -29,9 +29,9 @@ export function calendarAppearancePalette(input:unknown){
   while(luminance(light)<.53)light=blend(light,'#ffffff',.18)
   return v.mode==='dark'
     ?{mode:v.mode,base:v.baseColor,canvas:blend('#141922',v.baseColor,.14),surface:blend('#202733',v.baseColor,.10),
-      raised:blend('#2a3442',v.baseColor,.09),ink:'#f1f5f9',muted:'#bdc9d6',border:'#465567'}
+      raised:blend('#2a3442',v.baseColor,.09),widget:blend('#28303b',v.baseColor,.27),widgetBorder:blend('#10141a',v.baseColor,.24),ink:'#f1f5f9',muted:'#bdc9d6',border:'#465567'}
     :{mode:v.mode,base:v.baseColor,canvas:light,surface:blend(light,'#ffffff',.88),raised:blend(light,'#ffffff',.45),
-      ink:'#263144',muted:'#59677a',border:blend(light,'#8794a4',.35)}
+      widget:blend(light,'#ffffff',.25),widgetBorder:blend(light,'#334155',.35),ink:'#263144',muted:'#59677a',border:blend(light,'#8794a4',.35)}
 }
 export function applyCalendarAppearance(input:CalendarAppearance){
   const p=calendarAppearancePalette(input),root=document.documentElement
@@ -43,4 +43,6 @@ export function applyCalendarAppearance(input:CalendarAppearance){
   root.style.setProperty('--fc-ink',p.ink)
   root.style.setProperty('--fc-muted',p.muted)
   root.style.setProperty('--fc-border',p.border)
+  root.style.setProperty('--fc-widget',p.widget)
+  root.style.setProperty('--fc-widget-border',p.widgetBorder)
 }
