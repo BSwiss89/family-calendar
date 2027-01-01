@@ -424,8 +424,8 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
               const startDate=url.searchParams.get('startDate')||today,endDate=url.searchParams.get('endDate')||today
               const rows=[{...row(1,people[0],today,completed),stoppedFrom:futureEdited?tomorrow:null},{...row(2,people[1],today,siblingCompleted),title:'Pack bag',kind:'routine',dueTime:null,routineSlot:'evening'},futureEdited?{...row(4,people[1],tomorrow),title:'Refill bowls',repeat:'weekly',weekdaysMask:2,startDate:tomorrow}:row(1,people[0],tomorrow)]
               if(created)rows.push({...row(3,people[0],today),title:'Wash dishes',notes:'',dueTime:null})
-              return send({today,range:{startDate,endDate},canManage:manager,people:manager?layoutPeople():[people[0]],
-                rows:rows.filter(r=>r.date>=startDate&&r.date<=endDate&&(manager||r.assignedPersonId===1)).map(r=>({...r,canComplete:manager||r.canComplete,canReopen:manager||(r.canComplete&&r.completedAt!==null)}))})
+              return send({today,range:{startDate,endDate},canManage:manager,people:layoutPeople().map(person=>({...person,image:null})),
+                rows:rows.filter(r=>r.date>=startDate&&r.date<=endDate).map(r=>({...r,canComplete:manager||r.canComplete,canReopen:manager||(r.canComplete&&r.completedAt!==null)}))})
             }
             if(url.pathname.startsWith('/api/family-chores')&&method==='POST'){
               const payload=route.request().postDataJSON()
@@ -501,7 +501,44 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
           const pageRegion=page.getByRole('region',{name:'Family chores'})
           await pageRegion.getByRole('heading',{name:'Chores',exact:true}).waitFor()
           await pageRegion.getByRole('heading',{name:'Fixture Member',exact:true}).waitFor()
-          assert.equal(await pageRegion.getByRole('heading',{name:'Fixture Sibling',exact:true}).count(),manager?1:0)
+          const swipeSurface=page.locator('.family-chore-swipe-surface')
+          async function swipe(dx,dy){
+            const point={pointerId:71,pointerType:'touch',isPrimary:true,button:0,clientX:180,clientY:330}
+            await swipeSurface.dispatchEvent('pointerdown',{...point,buttons:1})
+            await swipeSurface.dispatchEvent('pointermove',{...point,buttons:1,clientX:180+dx,clientY:330+dy})
+            await swipeSurface.dispatchEvent('pointerup',{...point,buttons:0,clientX:180+dx,clientY:330+dy})
+          }
+          if(scenario.mobile){
+            const pills=page.locator('.family-chore-people-pills')
+            await pills.waitFor()
+            const ownPill=pills.getByRole('button',{name:'Fixture Member',exact:true})
+            const siblingPill=pills.getByRole('button',{name:'Fixture Sibling',exact:true})
+            assert.equal(await ownPill.getAttribute('aria-pressed'),'true')
+            assert.equal(await pageRegion.getByRole('heading',{name:'Fixture Sibling',exact:true}).count(),0)
+            await pills.getByRole('button',{name:'All family members',exact:true}).tap()
+            await pageRegion.getByRole('heading',{name:'Fixture Sibling',exact:true}).waitFor()
+            if(!manager){
+              assert.equal(await pageRegion.getByText('Pack bag',{exact:true}).count(),1)
+              assert.equal(await pageRegion.getByRole('button',{name:'Complete Pack bag',exact:true}).count(),0)
+              assert.equal(await pageRegion.getByRole('button',{name:'Manage Pack bag',exact:true}).count(),0)
+              await siblingPill.tap()
+              await pageRegion.getByRole('heading',{name:'Fixture Member',exact:true}).waitFor({state:'hidden'})
+              assert.equal(await siblingPill.getAttribute('aria-pressed'),'true')
+              await ownPill.tap()
+              await pageRegion.getByRole('heading',{name:'Fixture Member',exact:true}).waitFor()
+              await siblingPill.tap()
+              await pageRegion.getByRole('heading',{name:'Fixture Sibling',exact:true}).waitFor({state:'hidden'})
+            }
+            const dateBefore=await pageRegion.locator('.family-chore-date span').innerText()
+            await swipe(4,100)
+            assert.equal(await pageRegion.locator('.family-chore-date span').innerText(),dateBefore)
+            await Promise.all([page.waitForResponse(r=>r.url().includes('/api/family-chores?startDate='+tomorrow+'&endDate='+tomorrow)),swipe(-120,4)])
+            await pageRegion.getByText('Feed pets',{exact:true}).waitFor()
+            assert.equal(await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).count(),0)
+            assert.equal(posts.length,0,'Date swipes never submit task actions')
+            await pageRegion.getByRole('button',{name:'Previous',exact:true}).tap()
+            await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).waitFor()
+          }else assert.equal(await pageRegion.getByRole('heading',{name:'Fixture Sibling',exact:true}).count(),1)
           if(manager){
             if(!scenario.mobile){
               const board=page.locator('.family-chore-board')
@@ -603,6 +640,11 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
             await pageRegion.getByRole('button',{name:'Week',exact:true}).tap()
             await pageRegion.getByRole('heading',{name:/Mon.*Dec.*28/}).waitFor()
             assert.equal(await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).count(),0)
+            await Promise.all([page.waitForResponse(r=>r.url().includes('/api/family-chores?startDate=2027-01-03&endDate=2027-01-09')),swipe(-120,2)])
+            await pageRegion.getByRole('heading',{name:'Fixture Member',exact:true}).waitFor()
+            await Promise.all([page.waitForResponse(r=>r.url().includes('/api/family-chores?startDate=2026-12-27&endDate=2027-01-02')),swipe(120,2)])
+            await pageRegion.getByRole('heading',{name:/Mon.*Dec.*28/}).waitFor()
+            assert.equal(posts.length,3,'Week swipes never submit task actions')
             // No future completion, no tasks on an old account grant.
             await page.evaluate(()=>window.setFixtureActions(['calendar.view','recipes.view','lists.view']))
             await page.getByRole('heading',{name:'Home',exact:true}).waitFor()
