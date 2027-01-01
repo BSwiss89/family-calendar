@@ -9,6 +9,7 @@ import {
   layoutDesktopHomeWidgets,
   layoutResizableDesktopHomeWidgets,
   resizeDesktopHomeWidget,
+  moveDesktopHomeWidget,
   DESKTOP_HOME_UNITS,
 } from '../src/homeWidgetLayout.ts'
 import { normalizeCalendarAppearance, calendarAppearancePalette, readCalendarAppearance, saveCalendarAppearance } from '../src/calendarAppearance.ts'
@@ -266,5 +267,34 @@ test('selected base color tints widget surfaces and their deeper borders',()=>{
     assert.notEqual(sage.widgetBorder,blue.widgetBorder)
     assert.notEqual(sage.widget,sage.widgetBorder)
     assert.notEqual(sage.widget,sage.canvas)
+  }
+})
+
+test('top grip moves custom rectangle into arbitrary valid board position and preserves size',()=>{
+  const layout=normalizeHomeWidgetLayout(null)
+  const before=layoutResizableDesktopHomeWidgets(layout)
+  const resized=resizeDesktopHomeWidget(before,layout.order,'weather',10,13)
+  assert.ok(resized)
+  const moved=moveDesktopHomeWidget(resized,layout.order,'weather',8,4)
+  assert.ok(moved,'free placement reflows neighbors')
+  assert.deepEqual(moved.weather,{column:8,row:4,columns:10,rows:13})
+  assert.notDeepEqual(moved.today,resized.today)
+  const occupied=new Set()
+  for(const rect of Object.values(moved))for(let x=rect.column;x<rect.column+rect.columns;x++)for(let y=rect.row;y<rect.row+rect.rows;y++){
+    assert.ok(x<=DESKTOP_HOME_UNITS&&y<=DESKTOP_HOME_UNITS&&!occupied.has(x+':'+y));occupied.add(x+':'+y)
+  }
+  assert.deepEqual(layoutResizableDesktopHomeWidgets(normalizeHomeWidgetLayout({...layout,desktopRects:moved})),moved)
+  assert.match(app,/Move \$\{id\} widget/)
+})
+
+test('default desktop widgets can move to every in-bounds grid position',()=>{
+  const layout=normalizeHomeWidgetLayout(null),rects=layoutResizableDesktopHomeWidgets(layout)
+  for(const id of HOME_WIDGET_IDS){
+    const r=rects[id]
+    for(let column=1;column+r.columns-1<=DESKTOP_HOME_UNITS;column++)for(let row=1;row+r.rows-1<=DESKTOP_HOME_UNITS;row++){
+      const next=moveDesktopHomeWidget(rects,layout.order,id,column,row)
+      assert.ok(next,`valid drop ${id} at ${column},${row}`)
+      assert.deepEqual(next[id],{...r,column,row})
+    }
   }
 })
