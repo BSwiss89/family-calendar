@@ -3,7 +3,7 @@
   --chore-muted: #647082;
   --chore-surface: rgba(255,255,255,.92);
   --chore-line: #dfe4e9;
-  width: min(100%, 1200px);
+  width: 100%;
   box-sizing: border-box;
   margin-inline: auto;
   padding-bottom: 100px;
@@ -123,3 +123,75 @@
   overscroll-behavior: contain; box-shadow: 0 18px 60px #22324b52;
 }
 .family-chore-dialog::backdrop { background: #14203380; }
+
+
+/* Full-screen family task board: fill the content area on desktop and the
+   future shared display using the same rendered page and permissions.
+   Keep cards readable rather than squeezing below a usable column width. */
+@media (min-width: 761px) {
+  .people-page.family-chores-page {
+    width: 100%;
+    max-width: none;
+    margin-inline: 0;
+    min-height: calc(100vh - 48px);
+    min-height: calc(100dvh - 48px);
+    display: flex;
+    flex-direction: column;
+    padding-top: 8px;
+    padding-bottom: 10px;
+  }
+  .family-chore-board {
+    flex: 1 0 auto;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+    gap: clamp(8px,1vw,14px);
+    align-items: stretch;
+  }
+  .family-chore-person {
+    container-type: inline-size;
+    padding: clamp(10px,1.05vw,18px);
+    padding-bottom: 76px;
+    background: color-mix(in srgb, var(--chore-person-color) 10%, var(--chore-surface));
+    border-color: color-mix(in srgb, var(--chore-person-color) 23%, #e2e6eb);
+    border-radius: 24px;
+  }
+  .family-chore-person-header { align-items: center; gap: clamp(7px,2.5cqi,12px); }
+  .family-chore-person-header > div { min-width: 0; }
+  .family-chore-avatar {
+    width: clamp(36px,14cqi,60px); height: clamp(36px,14cqi,60px);
+    flex-basis: clamp(36px,14cqi,60px);
+    font-size: clamp(16px,6cqi,26px);
+  }
+  .family-chore-person-header h3 { font-size: clamp(18px,5.8cqi,26px); line-height: 1.15; }
+  .family-chore-person-header span:not(.family-chore-avatar) { font-size: clamp(12px,3.5cqi,15px); }
+  .family-chore-person progress { height: 10px; }
+  .family-chore-list { margin-top: 13px; }
+  .family-chore-row, .family-chore-row:last-child {
+    border: 0; padding: clamp(8px,3cqi,15px);
+    margin: 0 0 10px; border-radius: 15px;
+    background: color-mix(in srgb, var(--chore-person-color) 13%, white);
+  }
+  .family-chore-row-main { align-items: center; gap: clamp(6px,3cqi,12px); }
+  .family-chore-description { padding-top: 0; }
+  .family-chore-description strong { font-size: clamp(16px,4.5cqi,22px); }
+  .family-chore-description p { font-size: clamp(13px,3.4cqi,16px); }
+  .family-chore-meta { font-size: clamp(12px,3.3cqi,15px); }
+  .family-chores-page .family-chore-check, .family-chore-status {
+    width: clamp(40px,13cqi,54px); height: clamp(40px,13cqi,54px);
+    min-height: clamp(40px,13cqi,54px); flex-basis: clamp(40px,13cqi,54px);
+    font-size: clamp(21px,6cqi,27px);
+  }
+  .family-chore-day-heading { font-size: clamp(14px,3.8cqi,18px); }
+  .family-chore-empty-card { font-size: clamp(13px,3.5cqi,16px); }
+  /* When a larger household occupies narrow lanes, place the label above
+     the controls rather than making the task name or touch targets tiny. */
+  @container (max-width: 210px) {
+    .family-chore-row-main {
+      display: grid;
+      grid-template-columns: minmax(0,1fr) auto;
+      align-items: center;
+    }
+    .family-chore-description { grid-column: 1 / -1; grid-row: 1; }
+    .family-chore-check, .family-chore-status { grid-column: 1; grid-row: 2; justify-self: start; }
+    .family-chores-page .family-chore-more { grid-column: 2; grid-row: 2; justify-self: end; }
+  }
+}
