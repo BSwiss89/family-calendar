@@ -83,7 +83,7 @@
 .family-chore-empty-card { font-size: 14px; }
 .family-chore-editor {
   background: var(--chore-surface); border-radius: 18px; border: 1px solid var(--chore-line);
-  padding: 18px; margin-bottom: 18px; display: grid; gap: 13px; box-shadow: 0 7px 18px #283c5910;
+  padding: 18px; margin: 0; display: grid; gap: 13px; box-shadow: none;
 }
 .family-chore-editor-heading h3 { margin: 0; font-size: 22px; }
 .family-chore-editor-heading button { padding: 0; width: 42px; font-size: 24px; }
@@ -112,3 +112,14 @@
   .family-chores-heading p { font-size: 14px; }
   .family-chore-editor { padding: 14px; }
 }
+
+.family-chore-edit-notice{margin:0;color:var(--chore-muted);font-size:.9rem;line-height:1.45}
+
+.family-chore-dialog {
+  position: fixed; inset: 0; margin: auto; padding: 0; border: 0; border-radius: 18px;
+  box-sizing: border-box; width: min(680px,calc(100% - 24px)); max-width: calc(100% - 24px);
+  max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px);
+  color: var(--chore-ink); background: var(--chore-surface); overflow: auto;
+  overscroll-behavior: contain; box-shadow: 0 18px 60px #22324b52;
+}
+.family-chore-dialog::backdrop { background: #14203380; }
