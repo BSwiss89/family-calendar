@@ -251,24 +251,28 @@ export function createVerifiedFamilyChores(input, draft) {
   requirePermission(actor, 'tasks.view')
   requirePermission(actor, 'tasks.manage')
   const item = validateFamilyChoreDraft(draft)
-  return transaction(db, () => {
-    // A bounded first version prevents unbounded expanded day/week responses.
-    const count = db.prepare('SELECT count(*) AS n FROM family_chore_series WHERE household_id=? AND assigned_retired=0 AND stopped_from IS NULL AND (end_date IS NULL OR end_date >= ?) AND (repeat_rule<>\'once\' OR start_date>=?)').get(householdId,item.startDate,item.startDate).n
-    if (count + item.assignedPersonIds.length > MAX_SERIES) throw new FamilyChoreError('Too many active tasks.')
-    const people = item.assignedPersonIds.map(id => {
-      const row = person(db, id)
-      if (!row) throw new FamilyChoreError('Assigned Person no longer exists in this household.')
-      return row
-    })
-    const insert = db.prepare(`INSERT INTO family_chore_series
-      (household_id,assigned_person_id,assigned_name,title,notes,kind,start_date,end_date,repeat_rule,
-       weekdays_mask,due_time,routine_slot,created_by_user_id,created_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    const now = Date.now()
-    return people.map(p => ({ seriesId: Number(insert.run(householdId,p.id,p.name,item.title,
-      item.notes,item.kind,item.startDate,item.endDate,item.repeat,item.mask,item.dueTime,
-      item.routineSlot,serverVerifiedUserId,now).lastInsertRowid), assignedPersonId:p.id }))
+  return transaction(db, () => insertValidatedFamilyChores({db,householdId,serverVerifiedUserId},item))
+}
+
+// Caller owns the transaction; reuse the same assignment validation/capacity
+// checks for new tasks and atomic future replacements.
+function insertValidatedFamilyChores({db,householdId,serverVerifiedUserId},item) {
+  // A bounded first version prevents unbounded expanded day/week responses.
+  const count = db.prepare('SELECT count(*) AS n FROM family_chore_series WHERE household_id=? AND assigned_retired=0 AND stopped_from IS NULL AND (end_date IS NULL OR end_date >= ?) AND (repeat_rule<>\'once\' OR start_date>=?)').get(householdId,item.startDate,item.startDate).n
+  if (count + item.assignedPersonIds.length > MAX_SERIES) throw new FamilyChoreError('Too many active tasks.')
+  const people = item.assignedPersonIds.map(id => {
+    const row = person(db, id)
+    if (!row) throw new FamilyChoreError('Assigned Person no longer exists in this household.')
+    return row
   })
+  const insert = db.prepare(`INSERT INTO family_chore_series
+    (household_id,assigned_person_id,assigned_name,title,notes,kind,start_date,end_date,repeat_rule,
+     weekdays_mask,due_time,routine_slot,created_by_user_id,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  const now = Date.now()
+  return people.map(p => ({ seriesId: Number(insert.run(householdId,p.id,p.name,item.title,
+    item.notes,item.kind,item.startDate,item.endDate,item.repeat,item.mask,item.dueTime,
+    item.routineSlot,serverVerifiedUserId,now).lastInsertRowid), assignedPersonId:p.id }))
 }
 
 export function listVerifiedFamilyChores(input, range) {
@@ -433,5 +437,35 @@ export function editVerifiedFamilyChoreDetails(input, request) {
     c.db.prepare('UPDATE family_chore_series SET title=?,notes=? WHERE household_id=? AND id=?').run(title.trim(),notes.trim(),c.householdId,seriesId)
     audit(c.db,c,seriesId,dateKey(input.serverLocalDate),'edit',Date.now())
     return {seriesId,updated:true}
+  })
+}
+
+// Replace only the selected assignment's future schedule. Keep its original
+// series ID, past dates, completion rows and audit trail. Reassignment creates
+// independent new series; never change an existing completion's Person key.
+export function replaceVerifiedFamilyChoreFuture(input, request) {
+  const c=context(input)
+  requirePermission(c.actor,'tasks.view')
+  requirePermission(c.actor,'tasks.manage')
+  exactObject(request,['seriesId','fromDate','draft'])
+  const {seriesId,fromDate,draft}=request
+  if(!isId(seriesId)||dateKey(fromDate)<=dateKey(input.serverLocalDate)) throw new FamilyChoreError('Changes must begin after today.')
+  const item=validateFamilyChoreDraft(draft)
+  if(item.startDate<fromDate) throw new FamilyChoreError('New schedule cannot start before the change date.')
+  return transaction(c.db,()=>{
+    const row=c.db.prepare(SERIES_SELECT+' WHERE household_id=? AND id=?').get(c.householdId,seriesId)
+    if(!row||row.assignedRetired||row.repeat==='once'||row.stoppedFrom!==null||
+      (row.endDate!==null&&row.endDate<fromDate)||!person(c.db,row.assignedPersonId))
+      throw new FamilyChoreError('Future repeats unavailable. Refresh before editing.',409)
+    if(c.db.prepare('SELECT 1 FROM family_chore_completion WHERE household_id=? AND series_id=? AND occurrence_date>=? LIMIT 1').get(c.householdId,seriesId,fromDate))
+      throw new FamilyChoreError('Change date conflicts with task history.',409)
+    // Stop the old series and create replacements in ONE transaction. If a
+    // Person disappeared or capacity is exceeded, rollback the stop as well.
+    c.db.prepare('UPDATE family_chore_series SET stopped_from=? WHERE household_id=? AND id=?').run(fromDate,c.householdId,seriesId)
+    const created=insertValidatedFamilyChores(c,item)
+    const now=Date.now()
+    audit(c.db,c,seriesId,fromDate,'stop',now)
+    for(const next of created)audit(c.db,c,next.seriesId,item.startDate,'edit',now)
+    return {seriesId,fromDate,created}
   })
 }
