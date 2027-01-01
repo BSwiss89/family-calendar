@@ -105,7 +105,7 @@ export function classifyPrivatePhase1PilotRoute(method, originalUrl, role, {owne
   }
   if (role !== 'owner') return 'denied'
   if(ownerDashboard){
-    if(method==='POST'&&/^\/api\/family-chores(?:\/(?:complete|reopen|stop|edit|remove))?$/.test(pathname))return 'allowed'
+    if(method==='POST'&&/^\/api\/family-chores(?:\/(?:complete|reopen|stop|edit|edit-future|remove))?$/.test(pathname))return 'allowed'
     if(method==='POST'&&(['/api/households/settings-unlock','/api/households/settings-lock','/api/households/settings-pin','/api/households/member-invitations'].includes(pathname)||/^\/api\/households\/people\/[1-9][0-9]*\/role$/.test(pathname)||/^\/api\/households\/member-invitations\/[1-9][0-9]*\/revoke$/.test(pathname)||/^\/api\/households\/members\/[1-9][0-9]*\/(type|person|permission|remove)$/.test(pathname)))return 'allowed'
     if(method==='POST'&&(DASHBOARD_POST.has(pathname)||/^\/api\/lists\/[1-9][0-9]*\/organize$/.test(pathname)||/^\/api\/emoji-markers\/[1-9][0-9]*\/(exceptions|change-occurrence|truncate)$/.test(pathname)))return 'allowed'
     if(method==='PUT'&&(/^\/api\/(?:people|recipes|shopping-stores|emoji-markers)\/[1-9][0-9]*$/.test(pathname)||pathname==='/api/people/reorder'||pathname==='/api/family-daily-note'||/^\/api\/daily-notes\/[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(pathname)||/^\/api\/lists\/[1-9][0-9]*\/(?:reorder|icon|store-sorting)$/.test(pathname)||/^\/api\/meal-plans\/[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(pathname)||/^\/api\/meal-plan-items\/[0-9]{4}-[0-9]{2}-[0-9]{2}\/[a-z]+$/.test(pathname)))return 'allowed'
