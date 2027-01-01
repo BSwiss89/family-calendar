@@ -90,7 +90,6 @@ html[data-calendar-appearance] .home-widget-grid > .home-widget-notes {
 .notes-color-dialog p {font-size:13px;color:var(--fc-muted,#586372);}
 .notes-color-dialog label {margin:12px 0;font-size:14px;font-weight:700;}
 .notes-color-dialog input[type=color] {width:70px;height:38px;border:1px solid var(--fc-border,#aaa);border-radius:10px;background:var(--fc-raised,#f6f6f6);padding:3px;}
-.notes-color-dialog input[type=text] {box-sizing:border-box;width:110px;padding:8px;border:1px solid var(--fc-border,#aaa);border-radius:8px;color:var(--fc-ink);background:var(--fc-raised);}
 .notes-color-preview {padding:10px 14px;margin:12px 0;border:1px solid;border-radius:999px;text-align:center;font-weight:700;}
 .notes-color-dialog button {font:inherit;font-weight:700;border:1px solid var(--fc-border,#aaa);border-radius:12px;padding:8px 12px;color:var(--fc-ink);background:var(--fc-raised);cursor:pointer;}
 .notes-color-actions button:last-child{background:#356b95;color:#fff;border-color:#356b95;}
