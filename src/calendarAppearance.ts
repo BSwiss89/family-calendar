@@ -48,3 +48,24 @@ export function applyCalendarAppearance(input:CalendarAppearance){
   root.style.setProperty('--fc-widget',p.widget)
   root.style.setProperty('--fc-widget-border',p.widgetBorder)
 }
+
+export const DEFAULT_HOME_NOTE_COLOR='#f4cf63'
+const NOTE_COLOR_KEY='family-calendar-home-note-color-v1'
+export function normalizeHomeNoteColor(value:unknown):string{
+  return typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)?value.toLowerCase():DEFAULT_HOME_NOTE_COLOR
+}
+function noteColorKey(accountKey?:string){return accountKey?NOTE_COLOR_KEY+'.'+accountKey:NOTE_COLOR_KEY}
+export function readHomeNoteColor(accountKey?:string):string{
+  try{return normalizeHomeNoteColor(window.localStorage.getItem(noteColorKey(accountKey)))}catch{return DEFAULT_HOME_NOTE_COLOR}
+}
+export function saveHomeNoteColor(value:string,accountKey?:string):void{
+  try{window.localStorage.setItem(noteColorKey(accountKey),normalizeHomeNoteColor(value))}catch{}
+}
+export function homeNotePalette(value:unknown){
+  const background=normalizeHomeNoteColor(value)
+  const light=luminance(background)
+  // Select the stronger of black and white contrast to accommodate all hex
+  // colors, including saturated hues and near-black.
+  const ink=(light+.05)/.05>=1.05/(light+.05)?'#000000':'#ffffff'
+  return {background,ink,border:blend(background,light>.25?'#000000':'#ffffff',.22),raised:blend(background,ink,.12)}
+}
