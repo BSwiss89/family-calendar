@@ -502,11 +502,11 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
           await pageRegion.getByRole('heading',{name:'Chores',exact:true}).waitFor()
           await pageRegion.getByRole('heading',{name:'Fixture Member',exact:true}).waitFor()
           const swipeSurface=page.locator('.family-chore-swipe-surface')
-          async function swipe(dx,dy){
+          async function swipe(dx,dy,target=swipeSurface){
             const point={pointerId:71,pointerType:'touch',isPrimary:true,button:0,clientX:180,clientY:330}
-            await swipeSurface.dispatchEvent('pointerdown',{...point,buttons:1})
-            await swipeSurface.dispatchEvent('pointermove',{...point,buttons:1,clientX:180+dx,clientY:330+dy})
-            await swipeSurface.dispatchEvent('pointerup',{...point,buttons:0,clientX:180+dx,clientY:330+dy})
+            await target.dispatchEvent('pointerdown',{...point,buttons:1})
+            await target.dispatchEvent('pointermove',{...point,buttons:1,clientX:180+dx,clientY:330+dy})
+            await target.dispatchEvent('pointerup',{...point,buttons:0,clientX:180+dx,clientY:330+dy})
           }
           if(scenario.mobile){
             const pills=page.locator('.family-chore-people-pills')
@@ -530,12 +530,19 @@ test('profile lifecycle in the real React picker', {timeout: 210000}, async t =>
               await pageRegion.getByRole('heading',{name:'Fixture Sibling',exact:true}).waitFor({state:'hidden'})
             }
             const dateBefore=await pageRegion.locator('.family-chore-date span').innerText()
+            const surfaceBounds=await swipeSurface.boundingBox()
+            assert.ok(surfaceBounds&&surfaceBounds.y+surfaceBounds.height>=page.viewportSize().height-140,'Blank screen below short chore cards is swipeable')
             await swipe(4,100)
-            assert.equal(await pageRegion.locator('.family-chore-date span').innerText(),dateBefore)
-            await Promise.all([page.waitForResponse(r=>r.url().includes('/api/family-chores?startDate='+tomorrow+'&endDate='+tomorrow)),swipe(-120,4)])
+            await swipe(-120,4,pills)
+            assert.equal(await pageRegion.locator('.family-chore-date span').innerText(),dateBefore,'Vertical scroll and pill-strip swipes must not change dates')
+            await Promise.all([page.waitForResponse(r=>r.url().includes('/api/family-chores?startDate='+tomorrow+'&endDate='+tomorrow)),swipe(-120,4,pageRegion.locator('.family-chores-heading'))])
             await pageRegion.getByText('Feed pets',{exact:true}).waitFor()
             assert.equal(await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).count(),0)
             assert.equal(posts.length,0,'Date swipes never submit task actions')
+            await Promise.all([page.waitForResponse(r=>r.url().includes('/api/family-chores?startDate='+today+'&endDate='+today)),swipe(120,4,pageRegion)])
+            await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).waitFor()
+            await pageRegion.getByRole('button',{name:'Next',exact:true}).tap()
+            await pageRegion.getByText('Feed pets',{exact:true}).waitFor()
             await pageRegion.getByRole('button',{name:'Previous',exact:true}).tap()
             await pageRegion.getByRole('button',{name:'Complete Feed pets',exact:true}).waitFor()
           }else assert.equal(await pageRegion.getByRole('heading',{name:'Fixture Sibling',exact:true}).count(),1)
